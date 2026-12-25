@@ -4,16 +4,28 @@ from pathlib import Path
 from typing import Any
 from .common import PROJECT, read_json, write_json, file_hash, no_symlink, safe_child, now
 from .resources import measured_wait
-PROFILES={'base':[], 'transform':['--include-mirrors','--include-rotations'], 'local':['--include-crops'], 'all':['--include-mirrors','--include-rotations','--include-crops']}
-KINDS={'byte-identical':'core.byte_identical','pixel-identical':'core.pixel_identical','perceptual-candidate':'core.perceptual_candidate','local-candidate':'core.local_candidate'}
+PROFILES={'base':[], 'transform':['--include-mirrors','--include-rotations'], 'local':['--include-crops'], 'all':['--include-mirrors','--include-rotations','--include-crops'], 'orb':['--include-orb']}
+KINDS={'byte-identical':'core.byte_identical','pixel-identical':'core.pixel_identical','perceptual-candidate':'core.perceptual_candidate','local-candidate':'core.local_candidate','orb-candidate':'core.orb_candidate'}
+
+def phase_allocation(profile: str, comparisons: int, index_operations: int) -> dict:
+    """One cumulative reservation shared by independently capped Core stages."""
+    approximate = 2 if profile in ('local', 'all') else 1
+    total=min(10000000,comparisons)
+    exact=min(total,max(1,total//4)) if total else 0
+    cap=min((total-exact)//approximate,index_operations//(16*approximate))
+    return {'comparisons': exact+cap*approximate,'index_operations':cap*approximate*16}
 
 def child_environment() -> dict[str,str]:
     return {k:v for k,v in os.environ.items() if k in ('PATH','LANG','LC_ALL','TMPDIR','SYSTEMROOT')}
 
-def execute(argv: list[str], cwd: Path, directory: Path, timeout: float) -> dict[str,Any]:
+def execute(argv: list[str], cwd: Path, directory: Path, timeout: float, *, orb_python: Path|None=None) -> dict[str,Any]:
     """Only host constructed argv. POSIX process-group kill also cleans child workers."""
     directory.mkdir(parents=True,exist_ok=False); start=time.monotonic()
     env=child_environment()
+    if orb_python is not None:
+        # Host selected only. No inherited provider credentials or arbitrary env.
+        # Preserve the venv launcher path: resolving its symlink loses pyvenv.cfg.
+        env['VISIONLEAK_ORB_PYTHON']=str(orb_python.absolute())
     record={'argv':argv,'cwd':str(cwd),'started_at':now(),'timeout_seconds':timeout,'status':'pending'}
     write_json(directory/'invocation.json',record,exclusive=True)
     code=None;error=None;resources=None
@@ -57,6 +69,11 @@ class CoreAdapter:
         if r.get('schemaVersion')!=self.lock['report_schema'] or r.get('identityVersion')!=self.lock['report_identity_version']:raise ValueError('Unknown report schema')
         if r.get('normalization')!=self.lock['normalization'] or r.get('engine',{}).get('artifactDigest')!=self.lock['compiled_artifact_sha256']:raise ValueError('Report engine/normalization mismatch')
         if r.get('localProfile') and (r['localProfile'].get('version')!=self.lock['local_profile'] or r['localProfile'].get('minimumGridContrast')!=16):raise ValueError('Unknown local profile')
+        if r.get('orbProfile'):
+            if r['orbProfile'].get('retrieval'):
+                raise ValueError('ORB retrieval profile is not enabled by this adapter contract')
+            expected=read_json(PROJECT/'core-capabilities.json')['profiles']['orb']
+            if any(r['orbProfile'].get(key)!=value for key,value in expected.items()):raise ValueError('Unknown ORB profile')
         for i in r['images']:
             safe_child(dataset,i['path']);safe_child(report_path.parent,i['thumbnail'])
         if any(p['evidence'] not in KINDS for p in r['pairs']):raise ValueError('Unknown evidence type')
@@ -66,6 +83,17 @@ class CoreAdapter:
     def audit_argv(self,dataset: Path,out: Path,profile: str,limits: dict,allocation: dict) -> list[str]:
         if profile not in PROFILES:raise ValueError('Unknown profile')
         args=['node',str(self.cli),'audit','--root',str(dataset),'--out',str(out),'--threshold','6',*PROFILES[profile]]
-        values={'--max-comparisons':allocation['comparisons'],'--max-total-pixels':allocation['decoded_pixels'],'--max-images':limits['max_images'],'--max-pairs':limits['max_pairs_per_audit'],'--max-decode-pixels':limits['max_decode_pixels_per_image'],'--max-pixels':limits['max_sample_pixels_per_image'],'--max-file-bytes':limits['max_file_bytes']}
+        approximate=2 if profile in ('local','all') else 1
+        exact=min(allocation['comparisons'],max(1,allocation['comparisons']//4))
+        cap=min((allocation['comparisons']-exact)//approximate,allocation['index_operations']//(16*approximate))
+        values={'--max-exact-comparisons':exact,'--max-comparisons':cap,'--max-total-pixels':allocation['decoded_pixels']//(2 if profile=='orb' else 1),'--max-images':limits['max_images'],'--max-pairs':limits['max_pairs_per_audit'],'--max-decode-pixels':limits['max_decode_pixels_per_image'],'--max-pixels':limits['max_sample_pixels_per_image'],'--max-file-bytes':limits['max_file_bytes']}
+        if profile=='orb':
+            values.update({'--max-orb-images':min(512,limits['max_images']),
+                           '--max-orb-pixels':min(1048576,limits['max_sample_pixels_per_image']),
+                           '--max-orb-total-pixels':allocation['orb_pixels'],
+                           '--max-orb-comparisons':allocation['orb_comparisons'],
+                           '--max-orb-pair-checks':allocation['orb_pair_checks'],
+                           '--max-orb-milliseconds':min(60000,int(allocation.get('orb_milliseconds',60000))),
+                           '--max-orb-candidates':min(200,limits['max_pairs_per_audit'])})
         for flag,value in values.items():args.extend([flag,str(value)])
         return args

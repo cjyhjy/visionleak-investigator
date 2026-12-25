@@ -1,6 +1,6 @@
 # CLI 与本地文件接口
 
-当前接口为 Python 3.12 CLI `vli`，入口是 `src/visionleak_investigator/cli.py`。没有 HTTP 写接口、通用 shell 工具或已启用的模型提供商。下列命令对应当前实现；设计快照中的其他拟议命令不代表已实现。
+当前版本为 Investigator 0.2.0 / Core 0.9.0 本地快照；接口为 Python 3.12 CLI `vli`，入口是 `src/visionleak_investigator/cli.py`。本地工作台具有受约束的 loopback POST 接口，没有通用 shell 工具；显式授权时 CLI 支持 DeepSeek 官方模型。下列命令对应当前实现；设计快照中的其他拟议命令不代表已实现。
 
 ## 命令
 
@@ -22,7 +22,7 @@
 | `eval-run` | 上行参数及 `--out` | 执行冻结 A/B/C 和独立评分；可选 `--replay-of`；0 调度结束、2 含执行/评分失败、1 拒绝 |
 | `eval-interaction` | 与 `eval-run` 相同 | 独立 C/D 交互协议；C 真实运行、固定脚本回答，D 受阻；退出码同上 |
 
-`--mode agent` 始终拒绝，直到模型提供商、授权和实际适配器完成。环境变量中有 key 不会自动开启模型。`eval-run` 的 0 可以包含 PARTIAL 和 blocked D，不能解释为完整科研评测通过。详细指标与文件布局见 [EVALUATION.md](EVALUATION.md)。
+`--mode agent --provider-config <consent.json>` 使用 DeepSeek；可加 `--sdk` 经 openJiuwen 调度实际模型动作。仅有 key 不会自动开启模型。配置、原生人民币预算及隐私边界见 [DEEPSEEK.md](DEEPSEEK.md)。`eval-run` 的 0 可以包含 PARTIAL 和 blocked D，不能解释为完整科研评测通过。详细指标与文件布局见 [EVALUATION.md](EVALUATION.md)。
 
 运行输出必须是新目录，不能与图片目录互相包含。源目录、登记文档和输出路径的 symlink 被拒绝。公开历史记录中的绝对路径只描述当时运行；跨机器复现应生成新的任务和 registry，不修改旧回执冒充新运行。
 
@@ -99,3 +99,29 @@ CSV 的可变文本单元格统一使用 `text:` 加 JSON 字符串的可还原�
 An answer/review revision reserves its Core identity work before launching it. `pending-revision.json` binds an unfinished attempt to the original run; subsequent `resume`/`review-import` first conservatively recovers that attempt and carries its consumed budget forward. A failed attempt may leave `revision-failure.json` and no published report until recovery. Repeating a recovered payload returns its PARTIAL report without a new Core call. See [ADR-013](adr/013-revision-budget-reservation.md).
 
 New reports include `publication` with the measured finalization interval, accepted HTML hash, snapshot scope and accounting-commit boundary. Full content is rendered/written once under reservation; `report.pending.*` is unaccepted until final publication/checkpoint. A failed publication records `publication-failure.json`; `recover` may quarantine an unaccepted partial publication, but rejects tampering with an already accepted report. See [ADR-014](adr/014-single-pass-finalization.md).
+
+`eval-run --provider-config <private.json>`：仅在配置摘要、模型、endpoint、提示词和任务/registry 都匹配冻结时执行真实 D；无配置时 D 维持 blocked。A/B/C/D 任务使用相同资源限额和输入，评分子进程独立读取真值。已授权的自然对照采用 `model_billing_policy: provider_balance_only`，费用不估算，接口失败停止。参见 [EVALUATION.md](EVALUATION.md)。
+
+## Coverage baseline and live interaction (2026-10-28)
+
+`vli run --mode coverage-rules` selects a deterministic coverage policy: base first, then an admissible all/transform/local profile using the same coverage-v2 bounds as the real Agent. It makes zero model requests. It cannot be combined with explicit profiles. Evaluation condition `C_plus` is enabled by the explicit five-condition protocol `[A,B,C,C_plus,D]`; original four-condition protocols remain valid. Incomplete requested scope remains PARTIAL.
+
+`eval-interaction --provider-config <matching-local-config>` enables real initial D planning when the frozen model and task authorization match. The scripted answer broker then invokes the existing cumulative-budget `resume` host revision; this does not call the model again. C/D scorer provenance and question origin remain separate.
+
+
+## Goal-aware bounded coverage v3
+
+`vli run --mode coverage-rules-v3` runs deterministic bounded coverage with zero model calls. Existing `coverage-rules` keeps v2. Agent configurations opt in with `planner_policy: coverage-v3`; the frozen model prompt/authorization must match. In an authorized detection experiment C_plus selects that same policy and its manifest is checked.
+
+V3 exposes goal prerequisites independently of content scope. Successful finalization requires goal/field confirmation and entity interpretation; actionable required work cannot be skipped. Supplemental content scans can attempt work under existing Core caps even if a worst-case bound does not fit. Incomplete supplements retain evidence, missing scope and PARTIAL; another profile cannot be used to evade the incomplete scan. No input edits or larger limits are implied.
+
+
+## 显式继续与本地工作台（2026-11-08）
+
+`vli resume --run RUN --answers answers.json` 保持确定性修订。增加 `--continue-investigation` 后启动新一轮；默认 `--mode coverage-rules-v3`，也可在有效授权下用 `--mode agent --provider-config ...`。无新答案但明确继续时可省略 `--answers`。重复请求 ID 幂等；需要另一轮时用新的 `--request-id`。累计工具、模型及动作预算不重置。
+
+Python `continue_run(run, mode=..., request_id=...)` 复用原证据；`scripted_test_only` 回调仅为工程验收接口。远程授权还要求 `continuation_allowed: true`、原任务授权来源链及原会话预算绑定（仅限合法答案引起的目标/字段确认修订，输入、披露和额度保持原授权范围）。
+
+`vli workbench --runs DIRECTORY --port 8765` 仅监听 127.0.0.1。DIRECTORY 的直接子目录必须是已有审计。工作台提供回答、复核、新修订、预算和本地 C_plus 继续；没有远程模型开关。POST 校验本机 Origin、进程令牌、当前报告摘要及请求 ID。只有登记证据资源可读取，私有登记和凭据文件不在白名单中。
+
+当前Core为固定0.9本地快照；现有白名单profile/预算接口保持不变，不接收ORB近似检索profile，不透传任意CLI选项。安装不使用猜测的发布URL，见CORE_090_MIGRATION.md。

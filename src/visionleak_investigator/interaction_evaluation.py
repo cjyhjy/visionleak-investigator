@@ -1,4 +1,4 @@
-"""Frozen C/D interaction evaluation; deterministic C only, D remains blocked."""
+"""Frozen C/D interaction evaluation; deterministic C and explicitly authorized live initial D planning."""
 from __future__ import annotations
 
 import json
@@ -24,7 +24,7 @@ def summarize_interaction(rows: list[dict]) -> dict:
             result[condition] = {'status':'unavailable','scheduled_runs':len(selected),'scored_runs':len(scores),
                                  'reason':'All scheduled scores required; blocked/missing runs are not successes'}
             continue
-        sums = {k:sum(s[k] for s in scores) for k in ('necessary_questions','necessary_questions_asked','questions_asked','excessive_questions','unanswerable_questions','answers_delivered')}
+        sums = {k:sum(s[k] for s in scores) for k in ('necessary_questions','necessary_questions_asked','questions_asked','excessive_questions','unanswerable_questions','answers_delivered','model_selected_questions','host_selected_questions')}
         risks = {k:sum(s['risk'][k] for s in scores) for k in ('tp','fp','fn','truth_denominator','predicted_pairs')}
         tp,fp,fn = (risks[k] for k in ('tp','fp','fn'))
         fields = [s['field_correct'] for s in scores if s['field_correct'] is not None]
@@ -39,7 +39,7 @@ def summarize_interaction(rows: list[dict]) -> dict:
     return result
 
 
-def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path, out: Path, *, partition: str, replay_of: Path | None = None) -> dict:
+def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path, out: Path, *, partition: str, replay_of: Path | None = None, provider_config: Path | None = None) -> dict:
     start=time.monotonic(); cpu_start=resource.getrusage(resource.RUSAGE_SELF)
     root,out,frozen_path=(no_symlink(p) for p in (root,out,frozen_path))
     if out.exists() or out.is_relative_to(root) or root.is_relative_to(out) or frozen_path.is_relative_to(out):
@@ -50,10 +50,18 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
         raise ValueError('Interaction evaluation requires a frozen interaction-v1 C/D protocol')
     tasks=[r for r in frozen['catalog']['tasks'] if r['benchmark_partition']==partition]
     if not tasks: raise ValueError('No tasks in selected interaction partition')
+    live=provider_config is not None
+    provider_sha=file_hash(provider_config) if live else None
+    if live:
+        from .deepseek import DeepSeekProvider,MODEL,ENDPOINT,provider_prompt
+        config=read_json(provider_config)
+        expected={'status':'configured','provider':'deepseek','model_id':MODEL,'endpoint':ENDPOINT,'prompt_digest':digest(provider_prompt(config)),'authorization_digest':digest(config)}
+        if protocol['model_configuration']!=expected:raise ValueError('Interaction provider differs from frozen authorization/model/prompt')
     contracts={}
     for row in tasks:
         task=read_json(safe_child(root,row['task_path'])); registry=Registry(read_json(safe_child(root,row['registry_path'])))
-        if task['privacy']['remote_model_allowed']: raise ValueError('Local interaction evaluator cannot authorize remote models')
+        if live:DeepSeekProvider(provider_config,PROJECT/'.env.local',task,registry.value)
+        elif task['privacy']['remote_model_allowed']:raise ValueError('Local interaction evaluator cannot authorize remote models')
         if any(registry.document(ref).is_relative_to(out) for ref in registry.value.get('documents',{})):
             raise ValueError('Output overlaps a registered document')
         truth=read_json(safe_child(root,row['truth_path']))
@@ -74,7 +82,7 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
     write_json(out/'source_split_manifest.json',{'sources':catalog['sources'],'components':frozen['catalog']['components']},exclusive=True)
     schedule=[{'task_id':t['task_id'],'condition':c,'repetition':n} for t in tasks for n in range(1,protocol['repetitions']+1) for c in ('C','D')]
     manifest={'schema_version':1,'created_at':now(),'metric_definition':METRIC_VERSION,'freeze_digest':frozen['freeze_digest'],
-        'benchmark_partition':partition,'schedule':schedule,'status':'running','model_calls':0,
+        'benchmark_partition':partition,'schedule':schedule,'status':'running','model_calls':0,'provider_config_sha256':provider_sha,'D_planning_scope':'real initial planning; deterministic host answer revisions' if live else 'not_run',
         'evaluation_role':'replay' if replay_of else 'evaluation','replay_of':str(replay_of) if replay_of else None,
         'answer_policy':'Identical frozen answerable questions for C and future D; broker releases only answers to actually requested questions.',
         'truth_isolation':'Workers receive task/registry or a requested answer payload only; scorer receives truth. Application boundary, not OS secrecy.',
@@ -86,6 +94,7 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
 
     def gate(phase,item):
         try:
+            if live and file_hash(provider_config)!=provider_sha:raise ValueError('Interaction provider authorization changed')
             if file_hash(frozen_path)!=freeze_sha: raise ValueError('Frozen file changed during interaction evaluation')
             verify_frozen(frozen,catalog,root,protocol,partition=partition)
         except (ValueError,OSError) as error:
@@ -99,11 +108,11 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
     try:
         for item in schedule:
             gate('before_task',item)
-            if item['condition']=='D':
+            if item['condition']=='D' and not live:
                 save({**item,'state':'blocked','reason':'No authorized provider/adapter; no scripted D substitute','model_calls':0});continue
             taskrow=by_id[item['task_id']];taskpath=safe_child(root,taskrow['task_path']);regpath=safe_child(root,taskrow['registry_path'])
             task=read_json(taskpath); contract=contracts[item['task_id']]
-            base=out/'runs'/item['task_id']/f'r{item["repetition"]:02d}'/'C';base.mkdir(parents=True,exist_ok=False)
+            base=out/'runs'/item['task_id']/f'r{item["repetition"]:02d}'/item['condition'];base.mkdir(parents=True,exist_ok=False)
             transcript=base/'transcript.jsonl';transcript.touch(exist_ok=False)
             anchor=base/'run';current=anchor;processes=[];failure=None;report=None;delivered=set()
             tick=time.monotonic()
@@ -115,7 +124,12 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
                 if result['error'] or result['exit_code'] not in (0,2,3):raise ValueError('Interaction worker failed: '+str(result['error'] or result['exit_code']))
                 return result,directory
             try:
-                invoke([sys.executable,'-m','visionleak_investigator.evaluation_worker','--task',str(taskpath),'--registry',str(regpath),'--out',str(anchor),'--condition','C'],'initial')
+                initial_argv=[sys.executable,'-m','visionleak_investigator.evaluation_worker','--task',str(taskpath),'--registry',str(regpath),'--out',str(anchor),'--condition',item['condition']]
+                if live:initial_argv.extend(['--provider-config',str(provider_config)])
+                invoke(initial_argv,'initial')
+                if item['condition']=='D':
+                    receipt=read_json(anchor/'provider.json')
+                    if receipt['consent_digest']!=protocol['model_configuration']['authorization_digest'] or receipt['prompt_digest']!=protocol['model_configuration']['prompt_digest']:raise ValueError('Interaction provider receipt differs from freeze')
                 for turn in range(task['limits']['max_agent_steps']+1):
                     gate('before_observation',item);report=verify_run(current)
                     questions=report['questions'];available={q['question_code']:contract['answers'][q['question_code']] for q in questions if q['question_code'] in contract['answers'] and q['question_code'] not in delivered}
@@ -142,7 +156,7 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
             row={**item,'state':'FAILED' if failure else report['state'],'failure':failure,
                  'run':str(current.relative_to(out)),'transcript':str(transcript.relative_to(out)),
                  'processes':processes,'task_wall_seconds':time.monotonic()-tick,
-                 'costs':report['budget']['spent'] if report else None,'costs_complete':failure is None,'model_calls':0}
+                 'costs':report['budget']['spent'] if report else None,'costs_complete':failure is None,'model_calls':len(read_json(anchor/'model-ledger.json')['entries']) if item['condition']=='D' and (anchor/'model-ledger.json').exists() else 0}
             measured=[p['result']['resources'] for p in processes if p['result'].get('resources')]
             rss=[p['tree_rss_peak_bytes'] for p in measured if p.get('tree_rss_peak_bytes') is not None]
             row['worker_resources']={'cpu_seconds':sum(p['cpu_seconds'] for p in measured) if measured else None,
@@ -154,7 +168,7 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
                 row.update(state='FAILED',failure=str(error),costs_complete=False);save(row);raise
             scorepath=base/'score.json';scorer=base/'scorer'
             argv=[sys.executable,'-m','visionleak_investigator.interaction_scoring','--task',str(taskpath),'--registry',str(regpath),
-                '--truth',str(safe_child(root,taskrow['truth_path'])),'--run',str(current),'--transcript',str(transcript),'--out',str(scorepath)]
+                '--truth',str(safe_child(root,taskrow['truth_path'])),'--run',str(current),'--transcript',str(transcript),'--out',str(scorepath),'--condition',item['condition']]
             if failure:argv.extend(['--failure',failure])
             scored=execute(argv,PROJECT,scorer,60)
             row.update(scorer_record=str(scorer.relative_to(out)),scoring_resources=scored.get('resources'))
@@ -165,17 +179,18 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
             else:
                 row.update(state='FAILED',failure='Interaction scorer failed; no success-only aggregate')
             save(row);gate('after_task',item)
+            if item['condition']=='D' and (anchor/'session-budget-snapshot.json').exists() and read_json(anchor/'session-budget-snapshot.json')['halted']:raise ValueError('Provider session halted; no automatic retry')
     except (ValueError,OSError,KeyError) as error:
         rejected=str(error)
     done={(r['task_id'],r['condition'],r['repetition']) for r in rows}
     for item in schedule:
         if (item['task_id'],item['condition'],item['repetition']) not in done:
-            save({**item,'state':'blocked' if item['condition']=='D' else 'not_run','reason':rejected or 'Schedule interrupted','model_calls':0})
+            save({**item,'state':'blocked' if item['condition']=='D' and not live else 'not_run','reason':rejected or 'Schedule interrupted','model_calls':0})
     status='rejected' if rejected else 'completed_with_failures' if any(r['state']=='FAILED' for r in rows) else 'completed'
     cpu_end=resource.getrusage(resource.RUSAGE_SELF)
     metrics={'status':status,'rejection':rejected,'metric_definition':METRIC_VERSION,
              'quality':None if rejected else summarize_interaction(rows),'scheduled_runs':len(schedule),
-             'declared_independent_components':check['independent_components'],'model_calls':0,'real_agent_experiment':'not_run',
+             'declared_independent_components':check['independent_components'],'model_calls':sum(r['model_calls'] for r in rows),'real_agent_experiment':'live_initial_planning_with_deterministic_answer_revisions' if live else 'not_run',
              'human_participants':0,'human_time_saved_seconds':None,'wall_seconds':time.monotonic()-start,
              'broker_cpu_seconds':cpu_end.ru_utime+cpu_end.ru_stime-cpu_start.ru_utime-cpu_start.ru_stime,
              'pipeline_peak_rss_bytes':None,
@@ -185,6 +200,6 @@ def run_interaction(catalog: dict, root: Path, protocol: dict, frozen_path: Path
                             'Repeated tasks are not independent sampling units; no significance or research-gain claim.']}
     write_json(out/'metrics.json',metrics,exclusive=True)
     write_json(out/'costs.json',[{k:r.get(k) for k in ('task_id','condition','repetition','state','costs','costs_complete','processes','worker_resources','scoring_resources','task_wall_seconds')} for r in rows],exclusive=True)
-    write_json(out/'evaluation_manifest.json',{**manifest,'status':status,'finished_at':now(),'rejection':rejected})
+    write_json(out/'evaluation_manifest.json',{**manifest,'status':status,'finished_at':now(),'rejection':rejected,'model_calls':metrics['model_calls']})
     (out/'summary.md').write_text('# Interaction evaluation\n\n'+json.dumps(metrics,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     return metrics

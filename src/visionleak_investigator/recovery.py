@@ -35,8 +35,23 @@ def _recover_interrupted(run: Path) -> dict:
     ledger=BudgetLedger(task['limits'],run/'ledger.json',read_json(run/'ledger.json'));ledger.recover_pending()
     if (run/'model-ledger.json').exists():
         from .model_budget import ModelBudgetLedger
-        model=ModelBudgetLedger(run/'model-ledger.json',binding=manifest['task_digest'],limits=task['limits'],execution_label='scripted_test_only')
-        model.recover_pending();ledger.data['planner_accounting']=model.summary();ledger.save()
+        saved_model=read_json(run/'model-ledger.json')
+        if saved_model['execution_label']=='authorized_model':
+            from .cny_budget import CnyModelLedger
+            from .deepseek import recover_session
+            recover_session(run,manifest['task_digest'])
+            from .usage_budget import UsageModelLedger
+            ledger_class=UsageModelLedger if task['limits'].get('model_billing_policy')=='provider_balance_only' else CnyModelLedger
+            model=ledger_class(run/'model-ledger.json',binding=saved_model['binding'],limits=task['limits'])
+        else:
+            model=ModelBudgetLedger(run/'model-ledger.json',binding=saved_model['binding'],limits=task['limits'],execution_label='scripted_test_only')
+        model.recover_pending();ledger.data['planner_accounting']=model.summary()
+        if manifest['mode']=='agent':
+            ledger.data['spent']['llm_requests']=model.summary()['requests_reserved']
+            ledger.data['model_usage']='remote_attempted_usage_unknown'
+            ledger.data['model_cost_cny']=model.summary()['charged_cost_cny']
+            ledger.data['model_cost_usd']=None
+        ledger.save()
     try:closing=ledger.reserve('recovery_finalize',final=True)
     except BudgetExceeded as e:
         write_json(run/'recovery-status.json',{'state':'FAILED','reason':'No finalization allowance remains','raw_outputs_preserved':True})
@@ -70,7 +85,12 @@ def _recover_interrupted(run: Path) -> dict:
                             'recovered_interruption':True,'attempt_code_digest':manifest['code_digest']}
     if (run/'model-ledger.json').exists():
         validation['model_ledger_sha256']=file_hash(run/'model-ledger.json')
-        report['planning']={'execution_label':'scripted_test_only','recovery':'conservative_no_replay','accounting':model.summary()}
+        report['planning']={'execution_label':model.data['execution_label'],'recovery':'conservative_no_replay','accounting':model.summary()}
+    if manifest['mode']=='agent':
+        report['model_execution']=ledger.data['model_usage']
+        report['provider']=read_json(run/'provider.json')
+        report['limitations']=[*LIMITATIONS[:-1],'Interrupted model run; no automatic replay.']
+        validation['provider_files']={name:file_hash(run/name) for name in ('provider.json','provider-requests.jsonl','planner-requests.jsonl','planner-actions.jsonl','planner-trace.json','planner-tools.json','session-budget-snapshot.json') if (run/name).exists()}
     proposal={'status':'unavailable_after_interruption','requires_approval':True,'protect_eval_split':True,
               'source_manifest_digest':current['digest'],'proposed_exclusions':[],
               'new_manifest':None,'plan_check':{'structure':'not_run','image_reaudit':'not_run'},

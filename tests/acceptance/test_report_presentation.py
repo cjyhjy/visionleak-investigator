@@ -47,8 +47,11 @@ def test_partial_scope_and_revision_do_not_imply_complete_or_rescan(tmp_path):
     run=tmp_path/'partial';report=run_task(task,registry,run)
     text=(run/'report.html').read_text()
     assert report['state']=='PARTIAL' and 'PARTIAL · 部分完成' in text
-    assert '已生成指纹 6 张；已处理 1 张' in text and 'ComparisonBudget' in text
-    assert '不是“未发现风险”的证明' in text
+    cov=report['coverage']['profiles']['base']
+    assert cov['fingerprinted_images']==6 and cov['processed_images']<6
+    assert f'已生成指纹 6 张；已处理 {cov["processed_images"]} 张' in text
+    assert 'ComparisonBudget' in text and '分阶段覆盖' in text
+    assert '不能据此宣布没有风险' in text
     task,registry=make_task(tmp_path/'question-fixture')
     task.update(goal='unspecified',goal_confirmed=False,goal_evidence_refs=[])
     first=run_task(task,registry,tmp_path/'question')

@@ -1,1 +1,290 @@
-{"ok":true,"schemaVersion":"visionleak-capabilities-v1","version":"0.6.0","engine":{"name":"visionleak-moonbit","artifactSha256":"ad556a709752b9add24a71fed5943442428e277b3b588c1a1692a7c2e4379507"},"runtime":{"node":"v26.7.0","requiredNode":">=22","decoder":{"name":"sharp","version":"0.35.5","libvips":"8.18.7"}},"report":{"schemaVersion":"visionleak-report-v1","identityVersion":"vl-report-sha256-v2"},"input":{"layout":"split-directories","splitAliases":{"train":["train","training"],"validation":["validation","val","valid","dev"],"test":["test","testing"]},"extensions":[".png",".jpg",".jpeg",".webp",".avif",".tif",".tiff",".gif"],"csvSplitInput":false,"manifestInput":false,"followsSymlinks":false},"commands":["capabilities","audit","verify","export-html","export-fixes"],"features":{"incrementalAudit":false,"pairSubsetAudit":false,"fingerprintCache":false,"endToEndStreamingDecode":false,"combinedFingerprint":true},"profiles":{"normalization":"vl-rgb-v1","local":{"id":"vl-local-dhash-v1","experimental":true,"enabledByDefault":false,"windows":20,"minimumGridContrast":16,"crossScale":true}},"limits":{"threshold":{"flag":"--threshold","minimum":0,"maximum":64,"default":6},"maxImages":{"flag":"--max-images","minimum":1,"maximum":10000,"default":1000},"maxDecodePixels":{"flag":"--max-decode-pixels","minimum":1,"maximum":100000000,"default":64000000},"maxPixels":{"flag":"--max-pixels","minimum":1,"maximum":4194304,"default":4194304},"maxTotalPixels":{"flag":"--max-total-pixels","minimum":1,"maximum":1000000000,"default":100000000},"maxFileBytes":{"flag":"--max-file-bytes","minimum":1,"maximum":1073741824,"default":33554432},"maxComparisons":{"flag":"--max-comparisons","minimum":0,"maximum":10000000,"default":1000000},"maxPairs":{"flag":"--max-pairs","minimum":0,"maximum":100000,"default":10000}},"accounting":{"comparisons":"distanceEvaluations + pairChecks","indexOperations":"separate","indexOperationLimitMultiplier":16,"indexStatsMayBeAbsentWhenUnused":true,"decodedPixels":"scope.totalDecodedPixels","fingerprintedImages":"scope.acceptedImages","processedImages":"stats.processedImages","freshBudgetPerInvocation":true,"verifyUsesAuditPixelBudget":false},"verification":{"evidenceTypes":["byte-identical","pixel-identical"],"candidatesRecomputed":false,"wholeDatasetReaudited":false,"skippedCount":"counts.skippedCandidates"},"exitCodes":{"audit":{"complete":0,"fatal":1,"incomplete":2,"failOnHit":3},"verify":{"noInvalidExactEvidence":0,"fatal":1,"invalidOrMissing":4}}}
+{
+  "ok": true,
+  "schemaVersion": "visionleak-capabilities-v1",
+  "version": "0.9.0",
+  "engine": {
+    "name": "visionleak-moonbit",
+    "artifactSha256": "ec93ead0ab016a676dc98a109824a6ec4ebf3779f8ae8bd563611e5ff7349097"
+  },
+  "runtime": {
+    "node": "v26.7.0",
+    "requiredNode": ">=22",
+    "decoder": {
+      "name": "sharp",
+      "version": "0.35.5",
+      "libvips": "8.18.7"
+    }
+  },
+  "report": {
+    "schemaVersion": "visionleak-report-v1",
+    "identityVersion": "vl-report-sha256-v2"
+  },
+  "input": {
+    "layout": "split-directories-or-csv-manifest",
+    "splitAliases": {
+      "train": [
+        "train",
+        "training"
+      ],
+      "validation": [
+        "validation",
+        "val",
+        "valid",
+        "dev"
+      ],
+      "test": [
+        "test",
+        "testing"
+      ]
+    },
+    "extensions": [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".avif",
+      ".tif",
+      ".tiff",
+      ".gif"
+    ],
+    "csvSplitInput": true,
+    "manifestInput": true,
+    "followsSymlinks": false
+  },
+  "commands": [
+    "doctor",
+    "capabilities",
+    "audit",
+    "verify",
+    "export-html",
+    "export-fixes"
+  ],
+  "features": {
+    "incrementalAudit": false,
+    "pairSubsetAudit": false,
+    "fingerprintCache": true,
+    "orbFeatureCache": true,
+    "orbCompletedDirectionReuse": true,
+    "orbScanPrefixCheckpoint": true,
+    "orbApproximateRetrieval": true,
+    "orbResidentFeatureLimitWithCache": 2,
+    "endToEndStreamingDecode": false,
+    "combinedFingerprint": true
+  },
+  "profiles": {
+    "normalization": "vl-rgb-v1",
+    "orb": {
+      "id": "vl-orb-geometry-v1",
+      "experimental": true,
+      "enabledByDefault": false,
+      "normalization": "vl-rgb-v1, sampled RGBA composited on white, integer BT.601 gray",
+      "features": 800,
+      "featureCapPolicy": "retain first 800 detector-ordered points and aligned descriptor rows when OpenCV nfeatures overshoots on score ties",
+      "scaleFactor": 1.2,
+      "nlevels": 8,
+      "edgeThreshold": 15,
+      "patchSize": 31,
+      "fastThreshold": 20,
+      "WTA_K": 2,
+      "maxDistance": 48,
+      "ratio": 0.75,
+      "minimumInliers": 8,
+      "minimumInlierRatio": 0.5,
+      "minimumQuerySpan": 0.15,
+      "scaleRange": [
+        0.15,
+        5
+      ],
+      "containmentTolerance": 0.1,
+      "ransacReprojectionThreshold": 3,
+      "ransacIterations": 1000,
+      "ransacConfidence": 0.99,
+      "refineIterations": 5,
+      "witnessPointLimit": 32,
+      "opencv": "4.13.0",
+      "numpy": "2.3.3",
+      "evidence": "orb-candidate; geometric support, not identity or leakage probability",
+      "pairOrder": "input prefix, earlier partners first; smaller sampled image is query first, opposite direction if no hit; existing Core pairs retained without replacement",
+      "prefilter": "none",
+      "opencvWheel": "4.13.0.92",
+      "profileDigest": "08e291f33dd229862e277955fe2bb8bfddb39c1b21b92821a83e4e7a4db7e255",
+      "workerDigest": "5d18de7349aad5b8de01e6a66af81cbc9fb0dd03320d5a0054637419a414a11d"
+    },
+    "local": {
+      "id": "vl-local-dhash-v1",
+      "experimental": true,
+      "enabledByDefault": false,
+      "windows": 20,
+      "minimumGridContrast": 16,
+      "crossScale": true
+    }
+  },
+  "limits": {
+    "threshold": {
+      "flag": "--threshold",
+      "minimum": 0,
+      "maximum": 64,
+      "default": 6
+    },
+    "maxImages": {
+      "flag": "--max-images",
+      "minimum": 1,
+      "maximum": 10000,
+      "default": 1000
+    },
+    "maxDecodePixels": {
+      "flag": "--max-decode-pixels",
+      "minimum": 1,
+      "maximum": 100000000,
+      "default": 64000000
+    },
+    "maxPixels": {
+      "flag": "--max-pixels",
+      "minimum": 1,
+      "maximum": 4194304,
+      "default": 4194304
+    },
+    "maxTotalPixels": {
+      "flag": "--max-total-pixels",
+      "minimum": 1,
+      "maximum": 2000000000,
+      "default": 100000000
+    },
+    "maxFileBytes": {
+      "flag": "--max-file-bytes",
+      "minimum": 1,
+      "maximum": 1073741824,
+      "default": 33554432
+    },
+    "maxComparisons": {
+      "flag": "--max-comparisons",
+      "minimum": 0,
+      "maximum": 10000000,
+      "default": 1000000
+    },
+    "maxExactComparisons": {
+      "flag": "--max-exact-comparisons",
+      "minimum": 0,
+      "maximum": 10000000,
+      "default": 1000000
+    },
+    "maxPairs": {
+      "flag": "--max-pairs",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 10000
+    },
+    "maxOrbImages": {
+      "flag": "--max-orb-images",
+      "minimum": 0,
+      "maximum": 10000,
+      "default": 256
+    },
+    "maxOrbPixels": {
+      "flag": "--max-orb-pixels",
+      "minimum": 1,
+      "maximum": 4194304,
+      "default": 1048576
+    },
+    "maxOrbTotalPixels": {
+      "flag": "--max-orb-total-pixels",
+      "minimum": 0,
+      "maximum": 2000000000,
+      "default": 33554432
+    },
+    "maxOrbComparisons": {
+      "flag": "--max-orb-comparisons",
+      "minimum": 0,
+      "maximum": 2000000000,
+      "default": 100000000
+    },
+    "maxOrbPairChecks": {
+      "flag": "--max-orb-pair-checks",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 10000
+    },
+    "maxOrbCandidates": {
+      "flag": "--max-orb-candidates",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 200
+    },
+    "maxOrbMilliseconds": {
+      "flag": "--max-orb-milliseconds",
+      "minimum": 1,
+      "maximum": 300000,
+      "default": 60000
+    },
+    "maxOrbIndexDescriptors": {
+      "flag": "--max-orb-index-descriptors",
+      "minimum": 0,
+      "maximum": 8000000,
+      "default": 4000000
+    },
+    "maxOrbIndexVisits": {
+      "flag": "--max-orb-index-visits",
+      "minimum": 0,
+      "maximum": 1000000000,
+      "default": 100000000
+    },
+    "maxOrbIndexMemoryMiB": {
+      "flag": "--max-orb-index-memory-mib",
+      "minimum": 64,
+      "maximum": 512,
+      "default": 256
+    },
+    "maxOrbMemoryMiB": {
+      "flag": "--max-orb-memory-mib",
+      "minimum": 64,
+      "maximum": 512,
+      "default": 256
+    }
+  },
+  "accounting": {
+    "comparisons": "sum of phase distanceEvaluations + pairChecks",
+    "auditStrategy": "exact-first-v1",
+    "phases": [
+      "deterministic",
+      "perceptual",
+      "local",
+      "orb (opt-in host worker)"
+    ],
+    "orbBudget": "maxOrbComparisons/maxOrbPairChecks bound newly executed descriptor work/directions per invocation; phase counters include reused logical work; timing.orb exposes executed work; no global-image prefilter",
+    "orbRetrieval": "opt-in --include-orb-retrieval; candidate queue completion is separate from exhaustive coverage; incomplete exit 2 when pairs are omitted; index descriptor/visit/RSS budgets independent from geometry work",
+    "orbRuntime": "optional pinned Python/OpenCV; subprocess wall deadline and 100ms RSS guard; sampled memory is not OS isolation",
+    "exactBudget": "maxExactComparisons",
+    "approximateBudget": "maxComparisons independently per perceptual/local stage",
+    "outputBudget": "maxPairs shared; deterministic evidence emitted first",
+    "indexOperations": "separate",
+    "indexOperationLimitMultiplier": 16,
+    "indexStatsMayBeAbsentWhenUnused": true,
+    "decodedPixels": "scope.totalDecodedPixels",
+    "fingerprintedImages": "scope.acceptedImages",
+    "processedImages": "stats.processedImages (all enabled stages); see phases for stage coverage",
+    "freshBudgetPerInvocation": true,
+    "verifyUsesAuditPixelBudget": false
+  },
+  "verification": {
+    "evidenceTypes": [
+      "byte-identical",
+      "pixel-identical"
+    ],
+    "candidatesRecomputed": false,
+    "wholeDatasetReaudited": false,
+    "skippedCount": "counts.skippedCandidates"
+  },
+  "exitCodes": {
+    "audit": {
+      "complete": 0,
+      "fatal": 1,
+      "incomplete": 2,
+      "failOnHit": 3
+    },
+    "verify": {
+      "noInvalidExactEvidence": 0,
+      "fatal": 1,
+      "invalidOrMissing": 4
+    }
+  }
+}

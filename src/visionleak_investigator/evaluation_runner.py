@@ -1,4 +1,4 @@
-"""Execute a frozen catalog with isolated real A/B/C workers and a truth-only scorer."""
+"""Execute a frozen catalog with isolated real A/B/C/D workers and a truth-only scorer."""
 from __future__ import annotations
 
 import json
@@ -17,10 +17,10 @@ from .evaluation_scoring import AXES, METRIC_VERSION, validate_truth
 STATES = ('COMPLETED', 'PARTIAL', 'WAITING_USER', 'FAILED', 'blocked', 'not_run')
 
 
-def summarize_quality(rows: list[dict]) -> dict:
+def summarize_quality(rows: list[dict], conditions=('A','B','C','D')) -> dict:
     """Descriptive counts; repeated runs/pairs are never independent sample units."""
     quality = {}
-    for condition in ('A', 'B', 'C', 'D'):
+    for condition in conditions:
         selected = [r for r in rows if r['condition'] == condition]
         scored = [r for r in selected if r.get('score')]
         if not selected or len(scored) != len(selected):
@@ -54,7 +54,7 @@ def summarize_quality(rows: list[dict]) -> dict:
 
 
 def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, out: Path, *,
-                partition: str, replay_of: Path | None = None) -> dict:
+                partition: str, replay_of: Path | None = None, provider_config: Path | None = None) -> dict:
     started = time.monotonic()
     self_start, child_start = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     root, out, frozen_path = (no_symlink(p) for p in (root, out, frozen_path))
@@ -70,13 +70,22 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
     tasks = [r for r in frozen['catalog']['tasks'] if r['benchmark_partition'] == partition]
     if not tasks:
         raise ValueError('Selected partition contains no tasks')
+    conditions=protocol['conditions']
+    live = provider_config is not None
+    provider_sha = file_hash(provider_config) if live else None
+    if live:
+        from .deepseek import DeepSeekProvider, MODEL, ENDPOINT, provider_prompt
+        model=protocol['model_configuration']
+        if model != {'status':'configured','provider':'deepseek','model_id':MODEL,'endpoint':ENDPOINT,'prompt_digest':digest(provider_prompt(read_json(provider_config))),'authorization_digest':digest(read_json(provider_config))}:raise ValueError('Live provider differs from frozen authorization/model/prompt')
     denominators = {}
     for row in tasks:
         task = read_json(safe_child(root, row['task_path']))
         registry = Registry(read_json(safe_child(root, row['registry_path'])))
         if not task['goal_confirmed'] or task['goal'] == 'unspecified':
             raise ValueError('Detection benchmark requires a confirmed goal; interaction evaluation is separate')
-        if task['privacy']['remote_model_allowed']:
+        if live:
+            DeepSeekProvider(provider_config,PROJECT/'.env.local',task,registry.value)
+        elif task['privacy']['remote_model_allowed']:
             raise ValueError('Catalog A/B/C execution requires local-only TaskSpec; model declarations are not authorization')
         # All registered documents, including unused ones, stay outside the writable output tree.
         if any(registry.document(ref).is_relative_to(out) for ref in registry.value.get('documents', {})):
@@ -104,11 +113,12 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
     write_json(out/'frozen_config.json', frozen, exclusive=True)
     write_json(out/'source_split_manifest.json', {'sources': catalog['sources'], 'components': frozen['catalog']['components']}, exclusive=True)
     schedule = [{'task_id': t['task_id'], 'condition': c, 'repetition': repetition}
-                for t in tasks for repetition in range(1, protocol['repetitions']+1) for c in ('A', 'B', 'C', 'D')]
+                for t in tasks for repetition in range(1, protocol['repetitions']+1) for c in conditions]
     manifest = {'schema_version': 1, 'created_at': now(), 'freeze_digest': frozen['freeze_digest'],
         'benchmark_partition': partition, 'evaluation_role': role, 'replay_of': str(replay_of) if replay_of else None,
-        'metric_definition': METRIC_VERSION, 'schedule': schedule, 'model_execution': 'not_run',
-        'truth_isolation': 'Only scorer subprocess receives truth paths; worker receives task/registry/output/condition only. Application boundary, not an OS read sandbox.',
+        'metric_definition': METRIC_VERSION, 'schedule': schedule, 'model_execution': 'authorized_live_D' if live else 'not_run',
+        'provider_config_sha256':provider_sha,
+        'truth_isolation': 'Only scorer subprocess receives truth paths; worker receives task/registry/output/condition and optional provider authorization only. Application boundary, not an OS read sandbox.',
         'cache': 'Fresh task and Core processes; no shared fingerprint cache; OS caches are not flushed.',
         'status': 'running'}
     write_json(out/'evaluation_manifest.json', manifest, exclusive=True)
@@ -121,6 +131,7 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
 
     def gate(phase: str, item: dict | None = None) -> None:
         try:
+            if live and file_hash(provider_config)!=provider_sha:raise ValueError('Provider authorization changed during evaluation')
             if file_hash(frozen_path) != frozen_sha:
                 raise ValueError('Frozen file changed during execution')
             value = verify_frozen(frozen, catalog, root, protocol, partition=partition)
@@ -139,7 +150,7 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
     try:
         gate('before_schedule')
         for item in schedule:
-            if item['condition'] == 'D':
+            if item['condition'] == 'D' and not live:
                 save({**item, 'state': 'blocked', 'reason': 'Provider adapter/live model authorization unavailable; no scripted substitution', 'model_execution': 'not_run'})
                 continue
             taskrow = by_id[item['task_id']]
@@ -152,8 +163,10 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
             result, report, worker_manifest = None, None, None
             gate('before_worker', item)
             try:
-                result = execute([sys.executable, '-m', 'visionleak_investigator.evaluation_worker',
-                    '--task', str(taskpath), '--registry', str(regpath), '--out', str(dest), '--condition', item['condition']],
+                worker_argv=[sys.executable, '-m', 'visionleak_investigator.evaluation_worker',
+                    '--task', str(taskpath), '--registry', str(regpath), '--out', str(dest), '--condition', item['condition']]
+                if live:worker_argv += ['--provider-config',str(provider_config)]
+                result = execute(worker_argv,
                     PROJECT, process, task['limits']['max_tool_wall_seconds']+30)
                 if result['error']:
                     raise ValueError('Worker process failed: '+result['error'])
@@ -166,16 +179,24 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
                     raise ValueError('Worker manifest differs from frozen execution')
                 if digest(report['task']['limits']) != taskrow['limits_digest']:
                     raise ValueError('Worker total limits changed')
-                row.update(state=report['state'], costs=report['budget']['spent'])
+                if item['condition']=='C_plus':
+                    policy=read_json(provider_config).get('planner_policy','coverage-v2') if live else 'coverage-v2'
+                    expected_policy=('coverage-v3' if policy=='coverage-v3' else 'coverage-v2')+'-deterministic'
+                    if worker_manifest['policy']['name']!=expected_policy:raise ValueError('C_plus policy substitution')
+                row.update(state=report['state'], costs=report['budget']['spent'],model_execution=report['model_execution'])
+                if item['condition']=='D':
+                    provider=read_json(dest/'provider.json')
+                    if provider['prompt_digest']!=protocol['model_configuration']['prompt_digest'] or provider['consent_digest']!=protocol['model_configuration']['authorization_digest']:raise ValueError('Worker provider differs from freeze')
+                    row['model_requests']=report['budget']['spent']['llm_requests']
             except Exception as exc:
-                row['error'] = str(exc)
+                row.update(state='FAILED', error=str(exc))
             row['full_task_resources'] = result.get('resources') if result else None
             row['full_task_wall_seconds'] = result.get('wall_seconds') if result else None
             try:
                 gate('after_worker', item)
                 argv = [sys.executable, '-m', 'visionleak_investigator.evaluation_scoring',
                         '--task', str(taskpath), '--registry', str(regpath), '--truth', str(truthpath),
-                        '--run', str(dest), '--out', str(out/'scores'/suffix/'score.json')]
+                        '--run', str(dest), '--out', str(out/'scores'/suffix/'score.json'),'--condition',item['condition']]
                 if row['state'] == 'FAILED':
                     argv += ['--failure', row.get('error', 'Worker reported FAILED')]
                 scored = execute(argv, PROJECT, scorer, max(60, task['limits']['max_tool_wall_seconds']+30))
@@ -202,20 +223,22 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
                     raise
             row['comparison_status'] = 'accepted'
             save(row)
+            if live and item['condition']=='D' and (dest/'session-budget-snapshot.json').exists() and read_json(dest/'session-budget-snapshot.json')['halted']:
+                raise ValueError('Provider session stopped after failed request; unstarted schedule retained')
         gate('before_aggregation')
     except Exception as exc:
         rejection = str(exc)
         finished = {(r['task_id'], r['condition'], r['repetition']) for r in rows}
         for item in schedule:
             if (item['task_id'], item['condition'], item['repetition']) not in finished:
-                save({**item, 'state': 'blocked' if item['condition'] == 'D' else 'not_run',
+                save({**item, 'state': 'blocked' if item['condition'] == 'D' and not live else 'not_run',
                       'reason': 'Evaluation stopped after rejection: '+rejection, 'model_execution': 'not_run'})
     for taskrow in tasks:
         for repetition in range(1, protocol['repetitions']+1):
             entries = comparison_manifests.get((taskrow['task_id'], repetition), [])
             append_json(out/'comparison_checks.jsonl', {'task_id': taskrow['task_id'], 'repetition': repetition,
-                'accepted_manifests': len(entries), 'status': 'rejected' if rejection else 'passed' if len(entries) == 3 else 'partial'})
-    status = 'rejected' if rejection else 'completed_with_failures' if any(r['state'] == 'FAILED' for r in rows) else 'completed_no_model'
+                'accepted_manifests': len(entries), 'status': 'rejected' if rejection else 'passed' if len(entries) == (len(conditions) if live else len(conditions)-1) else 'partial'})
+    status = 'rejected' if rejection else 'completed_with_failures' if any(r['state'] == 'FAILED' for r in rows) else 'completed_live_model' if live else 'completed_no_model'
     self_end, child_end = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = lambda value: value.ru_utime+value.ru_stime
     pipeline_resources = {'wall_seconds': time.monotonic()-started,
@@ -226,10 +249,10 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
     summary = {'status': status, 'rejection': rejection, 'benchmark_partition': partition, 'evaluation_role': role,
         'tasks': len(tasks), 'repetitions': protocol['repetitions'],
         'declared_independent_components': check['independent_components'],
-        'runs': {c: {s: sum(r['condition'] == c and r['state'] == s for r in rows) for s in STATES} for c in ('A', 'B', 'C', 'D')},
-        'quality': summarize_quality(rows) if not rejection else None,
-        'quality_by_repetition': {str(n): summarize_quality([r for r in rows if r['repetition'] == n]) for n in range(1, protocol['repetitions']+1)} if not rejection else None,
-        'pipeline_resources': pipeline_resources, 'resources_by_condition': resource_totals(rows), 'model_calls': 0, 'real_agent_experiment': 'not_run',
+        'runs': {c: {s: sum(r['condition'] == c and r['state'] == s for r in rows) for s in STATES} for c in conditions},
+        'quality': summarize_quality(rows,conditions) if not rejection else None,
+        'quality_by_repetition': {str(n): summarize_quality([r for r in rows if r['repetition'] == n],conditions) for n in range(1, protocol['repetitions']+1)} if not rejection else None,
+        'pipeline_resources': pipeline_resources, 'resources_by_condition': resource_totals(rows,conditions), 'model_calls': sum(r.get('model_requests',0) for r in rows), 'real_agent_experiment': 'executed' if live else 'not_run',
         'research_gain': 'not_established', 'E': 'not_run; second phase',
         'limitations': ['Source and license identities are declarations, not independently authenticated.',
             'Pair/repetition counts are descriptive, not independent sample sizes. No statistical intervals or significance claim.',
@@ -237,7 +260,7 @@ def run_catalog(catalog: dict, root: Path, protocol: dict, frozen_path: Path, ou
             'Failed workers with a valid truth score retain positives as missed usable predictions; missing scorer output suppresses condition aggregates.',
             'Task resources exclude scorer overhead; pipeline CPU/wall includes orchestration and waited children. Whole-pipeline peak RSS is not measured.',
             'This detection benchmark requires confirmed goals; interactive usability and human time savings are not measured.',
-            'D/E not executed; no Agent-versus-rule benefit established.']}
+            'E not executed; D metrics are descriptive, not a general superiority claim.' if live else 'D/E not executed; no Agent-versus-rule benefit established.']}
     write_json(out/'metrics.json', summary, exclusive=True)
     write_json(out/'costs.json', [{k: r[k] for k in ('task_id', 'condition', 'repetition', 'state', 'costs', 'full_task_resources', 'full_task_wall_seconds', 'scoring_resources', 'process_record', 'scorer_record') if k in r} for r in rows], exclusive=True)
     write_json(out/'evaluation_manifest.json', {**manifest, 'status': status, 'finished_at': now(), 'rejection': rejection})

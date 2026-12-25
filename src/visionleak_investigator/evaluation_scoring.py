@@ -94,7 +94,8 @@ def score_labels(predicted: set[Pair], labels: dict, eligible: int) -> dict:
             'meaning': 'Full eligible population' if complete else 'Partial annotation; full precision/recall/F1 unknown'}
 
 
-def score_run(task: dict, registry_data: dict, truth: dict, run: Path, *, failure: str | None = None) -> dict:
+def score_run(task: dict, registry_data: dict, truth: dict, run: Path, *, failure: str | None = None, condition: str = 'C') -> dict:
+    if condition not in ('A','B','C','C_plus','D'):raise ValueError('Unknown evaluation condition')
     TaskSpec.parse(task)
     registry = Registry(registry_data)
     registry.check_confirmations(task)
@@ -107,7 +108,10 @@ def score_run(task: dict, registry_data: dict, truth: dict, run: Path, *, failur
         report = verify_run(run, recompute_identity=True)
         if report['task'] != task or read_json(run/'registry.private.json') != registry_data:
             raise ValueError('Worker task/registry differs from frozen inputs')
-        if report['mode'] != 'rules' or report['model_execution'] != 'not_run':
+        if condition=='D':
+            if report['mode']!='agent' or report['model_execution'] not in ('remote_measured','remote_attempted'):raise ValueError('D scorer requires real provider execution')
+            if report.get('planning',{}).get('execution_label')!='authorized_model':raise ValueError('Scripted D rejected')
+        elif report['mode'] != 'rules' or report['model_execution'] != 'not_run':
             raise ValueError('A/B/C scorer only accepts real deterministic runs')
         if report['coverage'].get('source_unchanged') is not True:
             raise ValueError('Changed input cannot supply usable predictions')
@@ -153,8 +157,9 @@ def main() -> None:
     for name in ('task', 'registry', 'truth', 'run', 'out'):
         parser.add_argument('--'+name, type=Path, required=True)
     parser.add_argument('--failure')
+    parser.add_argument('--condition',choices=['A','B','C','C_plus','D'],default='C')
     args = parser.parse_args()
-    result = score_run(read_json(args.task), read_json(args.registry), read_json(args.truth), args.run, failure=args.failure)
+    result = score_run(read_json(args.task), read_json(args.registry), read_json(args.truth), args.run, failure=args.failure, condition=args.condition)
     result['truth_sha256'] = file_hash(args.truth)
     write_json(args.out, result, exclusive=True)
     print(json.dumps({'status': 'scored', 'state': result['state'], 'usable_output': result['usable_output']}))

@@ -13,7 +13,7 @@
         "exact_recomputed_valid"
       ],
       "status": "confirmed",
-      "template": "两文件字节摘要相同且已复验；不据此推断训练使用。"
+      "template": "\u4e24\u6587\u4ef6\u5b57\u8282\u6458\u8981\u76f8\u540c\u4e14\u5df2\u590d\u9a8c\uff1b\u4e0d\u636e\u6b64\u63a8\u65ad\u8bad\u7ec3\u4f7f\u7528\u3002"
     },
     "pixel_identity": {
       "evidence": [
@@ -25,19 +25,20 @@
         "exact_recomputed_valid"
       ],
       "status": "confirmed",
-      "template": "两文件规范化完整像素相同且已复验。"
+      "template": "\u4e24\u6587\u4ef6\u89c4\u8303\u5316\u5b8c\u6574\u50cf\u7d20\u76f8\u540c\u4e14\u5df2\u590d\u9a8c\u3002"
     },
     "perceptual_relation": {
       "evidence": [
         "core.perceptual_candidate",
-        "core.local_candidate"
+        "core.local_candidate",
+        "core.orb_candidate"
       ],
       "preconditions": [
         "report_identity_valid",
         "known_profile"
       ],
       "status": "candidate",
-      "template": "在所列 profile 和阈值下存在待复核的相似线索。"
+      "template": "\u5728\u6240\u5217 profile \u548c\u9608\u503c\u4e0b\u5b58\u5728\u5f85\u590d\u6838\u7684\u76f8\u4f3c\u7ebf\u7d22\u3002"
     },
     "declared_entity_overlap": {
       "evidence": [
@@ -51,7 +52,7 @@
         "metadata_provenance_recorded"
       ],
       "status": "confirmed",
-      "template": "按提供的元数据，这些文件跨集合具有相同实体标识。"
+      "template": "\u6309\u63d0\u4f9b\u7684\u5143\u6570\u636e\uff0c\u8fd9\u4e9b\u6587\u4ef6\u8de8\u96c6\u5408\u5177\u6709\u76f8\u540c\u5b9e\u4f53\u6807\u8bc6\u3002"
     },
     "same_source_review": {
       "evidence": [
@@ -63,7 +64,7 @@
         "pair_bound"
       ],
       "status": "confirmed",
-      "template": "该图像对被指定复核者确认同源；不改写 Core 证据等级。"
+      "template": "\u8be5\u56fe\u50cf\u5bf9\u88ab\u6307\u5b9a\u590d\u6838\u8005\u786e\u8ba4\u540c\u6e90\uff1b\u4e0d\u6539\u5199 Core \u8bc1\u636e\u7b49\u7ea7\u3002"
     },
     "goal_conflict": {
       "evidence": [
@@ -75,7 +76,7 @@
         "coverage_limits_included"
       ],
       "status": "confirmed",
-      "template": "该已支持关系违反所确认的划分约定；不证明模型已训练过此数据。"
+      "template": "\u8be5\u5df2\u652f\u6301\u5173\u7cfb\u8fdd\u53cd\u6240\u786e\u8ba4\u7684\u5212\u5206\u7ea6\u5b9a\uff1b\u4e0d\u8bc1\u660e\u6a21\u578b\u5df2\u8bad\u7ec3\u8fc7\u6b64\u6570\u636e\u3002"
     },
     "no_evidence_in_scope": {
       "evidence": [],
@@ -86,7 +87,7 @@
         "input_manifest_matches"
       ],
       "status": "confirmed",
-      "template": "在列明的输入、profile、阈值和覆盖中未发现该类证据。"
+      "template": "\u5728\u5217\u660e\u7684\u8f93\u5165\u3001profile\u3001\u9608\u503c\u548c\u8986\u76d6\u4e2d\u672a\u53d1\u73b0\u8be5\u7c7b\u8bc1\u636e\u3002"
     }
   },
   "fallback": "Missing prerequisites produce inconclusive; unsupported assertions are excluded from affirmative statements. References alone do not establish entailment.",

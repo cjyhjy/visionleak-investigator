@@ -37,7 +37,7 @@ def interpret(task: dict,registry: Registry,manifest: dict,ledger,*,request_ques
         goal=None
         if task['goal_confirmed']:
             ref=next(r for r in task['goal_evidence_refs'] if confirmations.get(r,{}).get('goal')==task['goal'])
-            goal={'evidence_id':'goal:'+digest([ref,task['goal']]),'kind':'user.goal_confirmation','produced_by':'host.registry','core_audit_id':None,'dataset_manifest_digest':manifest['digest'],'files':[],'source_positions':['registry.confirmations/'+ref],'tool_version':'vli-0.1.0','params_digest':digest(task['goal']),'created_at':now(),'verification_state':{'host_confirmation':'valid'},'facts':confirmations[ref]}
+            goal={'evidence_id':'goal:'+digest([ref,task['goal']]),'kind':'user.goal_confirmation','produced_by':'host.registry','core_audit_id':None,'dataset_manifest_digest':manifest['digest'],'files':[],'source_positions':['registry.confirmations/'+ref],'tool_version':'vli-0.2.0','params_digest':digest(task['goal']),'created_at':now(),'verification_state':{'host_confirmation':'valid'},'facts':confirmations[ref]}
             result['evidence'].append(goal)
         else:result['questions'].append({'question_code':'clarify_goal','question':'请选择实验目标：内容审计、新实体泛化或同实体新视角。'})
         entity_goal=task['goal'] in ('new_entity_generalization','same_entity_new_view','unspecified')
@@ -80,7 +80,7 @@ def interpret(task: dict,registry: Registry,manifest: dict,ledger,*,request_ques
                     if row['entity_id']:groups[row['entity_id']].append(row)
                 for entity,members in groups.items():
                     if len({r['image_split'] for r in members})<2:continue
-                    ev={'evidence_id':'metadata:'+digest([cov['sha256'],entity]),'kind':'metadata.entity_overlap','produced_by':'deterministic.group-check','core_audit_id':None,'dataset_manifest_digest':manifest['digest'],'files':[m['path'] for m in members],'source_positions':[f'{ref}#line={m["csv_line"]}' for m in members],'tool_version':'vli-0.1.0','params_digest':digest(task['entity_key']),'created_at':now(),'verification_state':{'metadata_integrity':'valid'},'facts':{'entity_key_confirmed':True,'entity_id':entity,'members':members,'metadata_sha256':cov['sha256'],'provenance':'registered-user-csv'}}
+                    ev={'evidence_id':'metadata:'+digest([cov['sha256'],entity]),'kind':'metadata.entity_overlap','produced_by':'deterministic.group-check','core_audit_id':None,'dataset_manifest_digest':manifest['digest'],'files':[m['path'] for m in members],'source_positions':[f'{ref}#line={m["csv_line"]}' for m in members],'tool_version':'vli-0.2.0','params_digest':digest(task['entity_key']),'created_at':now(),'verification_state':{'metadata_integrity':'valid'},'facts':{'entity_key_confirmed':True,'entity_id':entity,'members':members,'metadata_sha256':cov['sha256'],'provenance':'registered-user-csv'}}
                     result['evidence'].append(ev)
                     result['claims'].append(ClaimValidator().build('declared_entity_overlap',[ev,goal],'metadata',goal['evidence_id']))
                     if task['goal']=='new_entity_generalization':result['claims'].append(ClaimValidator().build('goal_conflict',[ev,goal],'metadata',goal['evidence_id']))

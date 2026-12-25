@@ -5,7 +5,7 @@ from .domain import validate
 RULES=read_json(PROJECT/'contracts/claim-rules.json')['rules']
 LIMITATIONS=['相似候选不证明同源或实验泄漏。','图像关系不证明模型实际训练使用。','覆盖仅适用于列明的 profile、输入与阈值。','本次未调用模型；不是 Agent 性能实验。']
 class ClaimValidator:
-    def build(self,kind: str,records: list[dict],coverage_ref: str,goal_ref: str|None=None,*,supported: bool=True) -> dict:
+    def build(self,kind: str,records: list[dict],coverage_ref: str,goal_ref: str|None=None,*,supported: bool=True,rule_version: str='vli-claims-2') -> dict:
         rule=RULES[kind];allowed=list(rule['evidence']);status=rule['status']
         if kind=='goal_conflict':allowed.append('metadata.entity_overlap')
         if not records or any(r['kind'] not in allowed for r in records):raise ValueError('Evidence kind does not entail claim')
@@ -33,13 +33,13 @@ class ClaimValidator:
                     if v['exact_recomputed']!='valid':supported=False
         if not supported:status='inconclusive'
         statement=rule['template'] if supported else '已有关系记录尚未满足复验或确认前提，无法确认该结论。'
-        c={'claim_id':digest([kind,[r['evidence_id'] for r in records],coverage_ref]),'claim_type':kind,'statement':statement,'evidence_refs':[r['evidence_id'] for r in records],'goal_ref':goal_ref,'coverage_ref':coverage_ref,'status':status,'limitations':LIMITATIONS[:],'rule_version':'vli-claims-1'}
+        c={'claim_id':digest([kind,[r['evidence_id'] for r in records],coverage_ref]),'claim_type':kind,'statement':statement,'evidence_refs':[r['evidence_id'] for r in records],'goal_ref':goal_ref,'coverage_ref':coverage_ref,'status':status,'limitations':LIMITATIONS[:] if rule_version=='vli-claims-1' else LIMITATIONS[:-1],'rule_version':rule_version}
         validate(c,'claim');return c
     def validate_claim(self,claim: dict,registry: dict,coverage: dict) -> None:
         validate(claim,'claim')
         if any(r not in registry for r in claim['evidence_refs']):raise ValueError('Unknown evidence reference')
         if claim['coverage_ref'] not in coverage:raise ValueError('Unknown coverage reference')
-        expected=self.build(claim['claim_type'],[registry[r] for r in claim['evidence_refs']],claim['coverage_ref'],claim['goal_ref'],supported=claim['status']!='inconclusive')
+        expected=self.build(claim['claim_type'],[registry[r] for r in claim['evidence_refs']],claim['coverage_ref'],claim['goal_ref'],supported=claim['status']!='inconclusive',rule_version=claim['rule_version'])
         if claim!=expected:raise ValueError('Unsupported claim or non-template assertion')
 
 def render_report(report: dict, evidence: list[dict] | None = None) -> str:

@@ -69,14 +69,17 @@ def render(report: dict,evidence: list[dict]) -> str:
     def badge(value):return '<span class="badge '+('confirmed' if value=='confirmed' else 'candidate' if value=='candidate' else 'inconclusive')+'">'+esc(value)+'</span>'
     title,style,explanation=STATE.get(report['state'],('状态未识别','failed','请查看原始记录。'))
     scripted=report['mode']=='scripted_test_only'
-    mode='SCRIPTED_TEST_ONLY · 本地脚本决策测试 · 真实 Core · 模型调用：未运行' if scripted else '确定性本地审计 · 真实 Core 0.6.0 · 模型调用：未运行'
+    core_versions=', '.join(sorted({c.get('core_version','0.6.0') for c in profiles.values()})) or '版本待确认'
+    mode='SCRIPTED_TEST_ONLY · 本地脚本决策测试 · 真实 Core '+core_versions+' · 模型调用：未运行' if scripted else '确定性本地审计 · 真实 Core '+core_versions+' · 模型调用：未运行'
+    if report['mode']=='agent':mode='真实 DeepSeek Agent · 真实 Core '+core_versions+' · 模型执行：'+report['model_execution']
     top='<header><div class="eyebrow">EVIDENCE · COVERAGE · BUDGET</div><h1>VisionLeak Investigator</h1><p class="mode">'+esc(mode)+'</p><p class="wrap">'+esc(task['request_text'])+'</p></header>'
     top+='<div class="status '+style+'"><h2>'+esc(report['state']+' · '+title)+'</h2><p>'+esc(explanation)+'</p></div>'
     if coverage.get('source_unchanged') is False:top+='<p class="notice danger">输入在检查期间发生变化。结论已撤回，保留的原始产物不能作为当前数据的有效证据。</p>'
     if report.get('revision'):
         reuse='复用已有图像证据' if report['revision'].get('image_evidence_reused',True) else '此前没有已接纳的图像证据'
         if report['revision'].get('recovered_interruption'):reuse='此修订未接纳图像证据，失败开销已保留'
-        top+='<p class="notice">这是'+esc(report['revision']['kind'])+'修订：'+reuse+'，本次未重跑 Core。账本保留此前累计开销。</p>'
+        execution='本轮执行了补充 Core 检查' if report['revision'].get('core_reexecuted') else '本次未重跑 Core'
+        top+='<p class="notice">这是'+esc(report['revision']['kind'])+'修订：'+reuse+'，'+execution+'。账本保留此前累计开销。</p>'
     counts=Counter(c['status'] for c in claims)
     pending=[r for r in report.get('reviews',[]) if r['status']=='pending']
     top+='<div class="metrics">'+metric('输入图像',coverage.get('input_preflight',{}).get('image_count'))+metric('已确认结论条目',counts['confirmed'])+metric('不同候选图片对',report.get('unique_candidate_pairs'))+metric('待复核记录',len(pending))+'</div>'
@@ -103,6 +106,9 @@ def render(report: dict,evidence: list[dict]) -> str:
         scope+='<article><h3>'+esc(name)+' · '+('已完成' if c.get('complete') else '未完成')+'</h3>'
         scope+='<p>'+esc(f'已发现至少 {number(c.get("discovered_at_least"))} 张；已生成指纹 {number(c.get("fingerprinted_images"))} 张；已处理 {number(c.get("processed_images"))} 张。')+'</p>'
         if c.get('reason'):scope+='<p class="notice">停止原因：'+esc(c['reason'])+'</p>'
+        if c.get('phases'):
+            scope+='<p>Core '+esc(c.get('core_version'))+' 分阶段覆盖：</p><ul>'+''.join('<li>'+esc(phase)+'：'+esc(value.get('status','unknown'))+'；已处理 '+esc(value.get('processedImages','unknown'))+'；'+esc(value.get('reason',''))+'</li>' for phase,value in c['phases'].items())+'</ul>'
+        if c.get('cache_requested'):scope+='<p>'+esc(c.get('cache_policy'))+'</p>'
         if c.get('core_coverage',{}).get('summary'):scope+='<p>'+esc(c['core_coverage']['summary'])+'</p>'
         if c.get('report_ref') in raw_reports:scope+='<a href="'+esc(c['report_ref'])+'">查看 '+esc(name)+' 原始 Core 报告</a>'
         scope+='</article>'
@@ -124,9 +130,13 @@ def render(report: dict,evidence: list[dict]) -> str:
     conclusions+='<details><summary>结论边界</summary><ul>'+''.join('<li>'+esc(s)+'</li>' for s in report['limitations'])+'</ul></details>'
 
     dimensions=[('tool_calls','max_tool_calls','工具调用'),('audit_runs','max_core_audit_runs','审计扫描调用'),('comparisons','max_comparisons_total','比较次数'),('index_operations','max_index_operations_total','索引操作'),('decoded_pixels','max_total_decoded_pixels','解码源像素'),('wall_seconds','max_tool_wall_seconds','累计工具时间 / 秒'),('questions','max_questions','澄清请求'),('review_pairs','max_review_pairs','复核请求')]
+    if task.get('core_options',{}).get('enable_orb'):
+        dimensions += [('orb_comparisons','max_orb_comparisons_total','ORB 描述子比较'),('orb_pair_checks','max_orb_pair_checks_total','ORB 方向检查'),('orb_pixels','max_orb_pixels_total','ORB 特征像素')]
     costs='<p>累计已扣账 / 上限。各维度独立计量，不换算为未定价的金额。</p><div class="budget-grid">'+''.join(metric(label,number(budget.get('spent',{}).get(key))+' / '+number(budget.get('limits',{}).get(limit))) for key,limit,label in dimensions)+'</div>'
     if report.get('_publication_snapshot'):
         costs='<p class="notice">本页是结案结算前的预算快照，当前结案条目尚未计入已扣账值。最终预算和结算时间见 <a href="ledger.json">预算账本</a> 与 <a href="report.json">报告 JSON</a>；pending 是生成页面时的快照状态。</p>'+costs
+    if report['budget'].get('model_cost_cny') is not None:
+        costs+='<p>模型人民币计费上界：¥'+esc(report['budget']['model_cost_cny'])+'（按高峰价和实际 token 核算，非服务商账单）。</p>'
     costs+='<p>模型执行：'+esc(report.get('model_execution','未记录'))+'。脚本规划请求不作为真实模型调用。</p>'
     unknown=sum(e.get('status')=='unknown' for e in budget.get('entries',[]))
     if unknown:costs+='<p class="notice">'+esc(f'{unknown} 条调用缺少完整用量，已按预留保守扣账；累计值不全是实测开销。')+'</p>'

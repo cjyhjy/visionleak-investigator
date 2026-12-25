@@ -1,141 +1,144 @@
 # VisionLeak Investigator
 
-独立的 Python 3.12 本地图像数据审计应用，调用固定的真实 VisionLeak Core 0.6.0。已实现 M0、M1，并继续完成目标/元数据解释、澄清恢复、人工复核、只读建议和本地工程评测。当前默认运行确定性规则；**未完成真实模型 Agent 实验**，`--mode agent` 明确拒绝，不静默切换模式。
+**同一个工件出现在训练集和测试集，是否违反实验目标？** 项目将图像内容证据、实体字段与人工确认分开保存，支持在不改动原图的情况下比较两种实验目标。
 
-公开源码仓库：https://github.com/cjyhjy/visionleak-investigator 。Core 作为固定外部依赖单独获取，不随本仓库复制分发。
+## openJiuwen 评委快速体验 · 2026-12
 
-## 立即运行
-
-完成下方「干净环境安装」后，在本项目根目录执行：
+请完整下载或克隆本库，在可写目录下运行。推荐 macOS arm64，准备 Node.js 26.7.0、npm 和 uv。首次安装通过 uv 获取 Python 3.12.14 与锁定依赖，npm 安装 sharp，需要网络或已填充的缓存。支持 POSIX shell。Windows 请使用 WSL2，跨平台复现需另验。无需 API Key。
 
 ```sh
+git clone https://github.com/cjyhjy/visionleak-investigator.git
+cd visionleak-investigator
+sh run-demo.sh
+```
+
+1. 输入 `audit`。独立的 openJiuwen LocalFunction 经 Workflow 启动 Core 0.9.0，检查 6 张合成法兰图。目标未知时保留 WAITING_USER。
+2. 确认样例 entity_id 代表工件编号，输入 `1`。新工件泛化要求实体互斥。A17 和 B42 存在跨集合重叠。
+3. 输入 `2`。同工件新视角允许实体重叠，但 B42 仍是同一文件的副本，需要复核。输入 `q` 退出。
+4. 用浏览器打开终端打印的各版 report.html。修订保留初审，以证据身份校验支持复查。报告与 runs 目录可能含本地路径和图像，勿公开上传。
+
+可传入自有样例。图像目录须有 train、test 等子目录，CSV 示例见 examples/parts.csv。只在已知 entity_id 表示实体且语义正确时确认。没有元数据时仅做内容审计并保留缺口。
+
+```sh
+sh run-demo.sh --images /absolute/path/to/splits --csv /absolute/path/to/samples.csv
+.venv/bin/python -m pytest -q tests/acceptance/test_judge_plugin.py
+```
+
+**运行边界**　默认演示由确定性策略规划，SDK 和图像扫描真实执行，不发送远程模型请求。独立模型通道及授权条件见 [DeepSeek](docs/DEEPSEEK.md)。[工具和独立技能](ecosystem/README.md) 可分别复用。研发与交付使用了 AI 辅助，详见 [记录](docs/AI_USAGE.md)。
+
+**依赖来源**　仓库 vendor/core090 随附 36 个分片，安装时自动还原原始 MIT 快照并核对归档摘要。无需寻找私人目录或另行下载 Core。未发布为上游正式版本。若安装中断，请保留失败日志，在新目录重新解压或克隆。无法写入 SDK 日志时换到有写权限的目录。
+
+## 原有技术说明（2026-11-09）
+
+下文是前一阶段的手动部署、接口与研究记录。手工安装时，可在 uv sync 后运行 `.venv/bin/python scripts/assemble_core.py .cache/core.zip` 得到下文所需压缩包。部分实验路径指向本地保留的研究记录，不随演示版分发。
+
+
+面向图像机器学习实验的本地数据划分审计应用。它将图像内容证据、实验目标、实体元数据、人工复核和总预算组织成可追溯流程，输出审计报告与只读修正建议，不移动或删除原图。
+
+## 当前版本与验证状态
+
+截至 2026-11-09，**Investigator 0.2.0 已适配 VisionLeak Core 0.9.0**。Core 来自摘要锁定的本地未发布快照，精确来源以 `core.lock.json` 为准；记录的上游 HEAD 不代表快照的全部源码字节。适配范围见 [0.9 迁移说明](docs/CORE_090_MIGRATION.md)。
+
+| 范围 | 已记录结果与边界 |
+|---|---|
+| 当前 Core 0.9 本地验收 | 主工作区与新解压安装副本均 280 passed、0 skipped；doctor、真实 Core 新审计、报告身份及原图不变性通过 |
+| 当前 openJiuwen 集成 | 锁定 0.1.19.post2；新副本本地 Workflow + 真实 Core 验收通过，该次无远程模型调用 |
+| 历史 Core 0.8 模型多轮 | 3 条合成工程轨迹、10 次真实请求，其中 7 次在回答后；回答来自脚本，无真人研究 |
+| 历史 Core 0.8 独立 I03 | 96 条轨迹、24 条 D 轨迹、60 次真实请求；D 与强规则 C_plus 的增量收益未建立 |
+| 外部验证 | 当前版本远端 CI 未运行；业务/真人研究未完成；Investigator 许可证待负责人选择 |
+
+当前交付与实测记录见 [DELIVERY](reports/core-090-adaptation/DELIVERY.md) 和 [VERIFY](reports/core-090-adaptation/VERIFY.md)。历史模型结果不改标为 0.9 模型验收；本次文档整理没有新增模型调用，也没有重新执行上述测试。
+
+## 干净环境安装
+
+需要 `uv`、Python **3.12.14**、Node **26.7.0**。Python 依赖由 `uv.lock` 固定；sharp **0.35.5** / libvips **8.18.7** 的原生运行锁来自 macOS arm64。
+
+当前 Core 快照不通过公开下载器获取。先从本地交付包取得 `visionleak-0.9.0-local-snapshot.zip`，其 SHA-256 必须匹配 `core.lock.json`。在新的源码目录中执行：
+
+```sh
+UV_CACHE_DIR="$PWD/.cache/uv" UV_PYTHON_INSTALL_DIR="$PWD/.cache/python" uv sync --frozen
+.venv/bin/python scripts/bootstrap_core.py --archive /绝对路径/visionleak-0.9.0-local-snapshot.zip --migrate-runtime --receipt reports/setup-runtime.json
 .venv/bin/vli doctor
+```
+
+安装依赖需要联网；默认本地审计不联网、不需要模型密钥。bootstrap 验证归档摘要，安装到 `.deps`，按锁安装 sharp 并禁用 npm 安装脚本；已有安装拒绝覆盖。`--migrate-runtime` 保存平台迁移收据，不允许改动 Core 源码、产物或 Node 版本。不能用旧 0.8 归档替代 0.9 快照。
+
+可选 ORB 使用独立环境：
+
+```sh
+uv venv .venv-orb --python .venv/bin/python
+uv pip install --python .venv-orb/bin/python -r requirements-orb.txt
+```
+
+可选 openJiuwen SDK：`uv sync --frozen --extra agent`。启用真实模型还必须提供绑定任务、模型、外发范围和计量策略的显式授权，见 [DeepSeek 接入](docs/DEEPSEEK.md)。安装 SDK 不代表授权调用模型。
+
+## 立即运行：无模型审计
+
+在项目根目录执行，所有输出目录必须全新，且与图片目录互不包含：
+
+```sh
 .venv/bin/vli demo --out runs/my-fixture
 .venv/bin/vli run --task runs/my-fixture/task.json --registry runs/my-fixture/registry.json --mode rules --out runs/my-audit
 .venv/bin/vli report --run runs/my-audit --format html
 ```
 
-输出目录必须全新且与图片目录互不包含。重复执行请使用新目录。`vli run` 默认先 base；明确请求旋转/镜像会追加 transform，裁切追加 local，两者均请求追加 all。也可用宿主 CLI 的 `--profiles base,all` 明确指定最多三次独立完整扫描。阈值固定 6；每次重扫和精确复验计入同一账本。
+`demo` 生成合成图与本机 registry；跨机器复现请重新生成，不直接使用历史报告里的绝对路径。`rules` 默认先 base，再按明确线索和预算选择补扫；`coverage-rules-v3` 是无模型覆盖规则。图像需按 train/validation/test 或 Core 支持的别名组织；实体 CSV 补充来源，不重定义 split。
 
-已有可读结果：`reports/demo-rules/report.html`，原始工具结果在同目录 `tools/`。`reports/engineering-suite/summary.md` 是 12 个合成任务 A/B/C 的工程结果，D 未运行。没有实测准确率优越性、自然泄漏发现或节省人工工时的结论。
+报告保存原始工具结果、输入摘要、证据、覆盖缺口、预算账本、问题/复核和建议。`COMPLETED` 仅表示列明检查完成，不代表数据无风险。相似候选需要复核，不自动变为同源或泄漏事实。退出码：0=完成（可包含风险），2=部分完成，3=等待用户，1=输入/配置/执行错误。
 
-新版页面示例：`reports/report-demo-final/complete/run/report.html`。首页显示状态、范围、待办和累计预算；点击证据编号可跳转到图片对、复验状态与原始 Core JSON。完整账本默认折叠，执行记录取自实际预留/结算条目。`COMPLETED` 仅表示列明检查完成，候选仍可等待人工复核。页面没有脚本或外部资源请求；只加载当前审计目录内允许的 Core 缩略图。
+## 回答、复核与继续调查
 
-复现新版演示：`.venv/bin/python scripts/report_smoke.py --out runs/new-report-demo`。它实际运行真实 Core，生成完整、部分完成、待澄清和两种修订报告；回答与复核明确标为脚本输入，无真人参与。原始报告不覆盖；修订保留累计账本并注明未重跑 Core。使用说明见 `docs/REPORTS.md`。
-
-## 干净环境安装
-
-环境锁：Python **3.12.14**、Node **26.7.0**、sharp **0.35.5** / libvips **8.18.7**；当前原生运行锁来自 macOS arm64。`uv.lock` 锁定全部 Python 依赖，openJiuwen **0.1.19.post2** 为可选 `agent` extra。业务层与普通测试无需导入 SDK。
-
-```sh
-UV_CACHE_DIR="$PWD/.cache/uv" UV_PYTHON_INSTALL_DIR="$PWD/.cache/python" uv sync --frozen
-.venv/bin/python scripts/fetch_core.py --out .cache/visionleak-0.6.0.zip
-.venv/bin/python scripts/bootstrap_core.py --archive .cache/visionleak-0.6.0.zip
-.venv/bin/vli doctor
-.venv/bin/python -m pytest -q
-```
-
-已有本地发布包时可省略 fetch，并给 bootstrap 传入该文件路径。fetch 是显式联网安装步骤，只接受锁定的公开发布地址和 SHA-256，不由审计触发。
-
-发布包来源与 SHA-256 见 `core.lock.json`。bootstrap 只读取指定 ZIP，验证摘要，解压到本项目 `.deps`，按发布的 package-lock 安装 sharp，禁用 npm 安装脚本。不会操作原 Core 工作树，不使用 `npm install visionleak`，不运行时更新依赖。已有 `.deps/visionleak-core` 时拒绝覆盖。首次下载依赖需要联网；审计不需要联网。跨平台首次安装请为 bootstrap 增加 `--migrate-runtime --receipt reports/my-platform-migration.json`；该显式操作保存旧/新锁和平台信息，仅允许原生依赖差异，仍强制固定 Core 源码、编译产物及 Node 版本。安装已完成但锁不同，可执行 `.venv/bin/python scripts/pin_core.py --migrate-runtime --receipt reports/my-platform-migration.json`，随后必须跑 doctor 和全套测试。不要用迁移绕过版本升级审核；不同运行锁的评测仍禁止合并。
-
-可选 SDK 环境：`UV_CACHE_DIR="$PWD/.cache/uv" uv sync --frozen --extra agent`。无模型 SDK smoke 的原始日志与收据已经保存于 `reports/sdk-smoke/`；该脚本要求其输出目录全新，不覆盖既有验收结果。
-
-## 输入与人工确认
-
-TaskSpec 使用 `contracts/task.schema.json`；本地 registry 包含 `datasets`（逻辑 ID→绝对目录）、`documents`（逻辑 ID→path/sha256）、`confirmations`（用户确认目标/实体列的 actor、kind、值）。生成器提供最小示例。真实图像必须在 train/validation/test 或 Core 声明的别名目录内。CSV 仅补充实体/来源，不重定义 split；平铺目录、冲突和 symlink 会被拒绝。
-
-未知目标进入 `WAITING_USER`。由用户提供 answers JSON，例如：
+未知目标进入 `WAITING_USER`。由用户提供 `answers.json`，例如：
 
 ```json
 {"actor":"dataset owner","goal":"new_entity_generalization","entity_key":"entity_id"}
 ```
 
+`entity_key` 仅在已登记 CSV 时填写；文档和模型不能代替用户确认。
+
 ```sh
 .venv/bin/vli resume --run runs/my-audit --answers answers.json
+.venv/bin/vli resume --run runs/my-audit --continue-investigation --mode coverage-rules-v3 --request-id followup-001
 .venv/bin/vli review-import --run runs/my-audit --review review.json
 .venv/bin/vli recover --run runs/interrupted-audit
+.venv/bin/vli workbench --runs runs --port 8765
 ```
 
-`entity_key` 只在已有登记 CSV 时填写。确认不会由文档或模型自行填写。每次更新产生不可覆盖 revision；只改目标可复用已验证图像证据，明确标识未重跑 Core。不同 revision 累计沿用账本，重复相同输入不会重复审计或计费。原记录保留，`latest-revision.json` 指向最新解释。崩溃恢复保守结算 pending，保留原始产物，形成 PARTIAL，不盲目重跑或把未接受报告升级为事实。
+普通 `resume` 只修订解释；显式 `--continue-investigation` 才继续工具/规划循环，远程模式需有效授权。各轮沿用累计预算，重复请求 ID 幂等。修订不覆盖旧记录；复用证据时注明未重跑 Core。恢复保守结算，不自动重发模型请求或恢复 Core 扫描前缀。
 
-review JSON 必须含 `reviewer`、带时区的 `created_at`、`dataset_manifest_digest`、`audit_id`、`pair_ref`、`decision`（confirmed/rejected/unsure）、`reason`。这些 ID 可在 `reviews.json` 和 `coverage.json` 找到。人工同源确认另存证据，不将 candidate 改成 pixel-identical。未请求/未完成的复核队列始终可见。
+工作台仅监听 `127.0.0.1`，提供本地回答、复核、修订与无模型继续调查，没有远程模型开关。复核格式、建议导出和 plan-check 见 [API](docs/API.md)；报告阅读见 [REPORTS](docs/REPORTS.md)。
 
-## 证据与预算
-
-每个 run 保存 task、manifest、输入 hash、原始 argv/stdout/stderr/report、事件、不可覆盖的证据 JSONL、claims、coverage、ledger、questions/reviews、proposal、校验结果和 HTML。报告身份由真实 Core 验证器计算，未重新实现其 auditId 算法。报告引用存在不等于支持断言；关键结论由固定模板和证据前提生成。
-
-预算包括 audit 次数、工具次数、comparisons、indexOperations、源像素、工具时间、澄清/人审次数。先 reservation，再实际结算；未知失败按预留保守扣除。预留结案工具与时间；verify 没有像素开关，宿主预先核算精确端点解码量。候选不被 verify 重算，`valid=0/skippedCandidates>0` 不是候选确认。指纹数与 processedImages 分列，不完整后缀不写成已完成精确检查。
-
-退出码：0=报告完成（可包含风险）；2=部分完成；3=等待用户；1=输入/配置/执行错误。Core 的退出码单独保留。
-
-## 测试、评测和阶段记录
+## 本地验证与演示
 
 ```sh
-python3 scripts/record.py regression .venv/bin/python -m pytest -q
-.venv/bin/vli evaluate --suite synthetic-engineering --tasks 12 --out runs/evaluation-001
+.venv/bin/python -m pytest -q -rs
+.venv/bin/python scripts/ci_acceptance.py --out runs/fresh-audit
+.venv/bin/python scripts/report_smoke.py --out runs/new-report-demo
 ```
 
-命令、退出码和日志索引为 `reports/commands.jsonl`；阶段状态在 `STATUS.json`、`WORKLOG.md`、`reports/milestones/M*.md`。检测验收使用真实 Core；Planner 测试回调统一标为 `SCRIPTED_TEST_ONLY`，脚本用户回答和受控故障也明确标注。它们不是模型或真人实验。A/B 为独立固定驱动，B 只扫一次 all；生产规则与未来 Agent 门禁仍强制 base。真值位于 evaluator 专属目录，未登记为工具输入。失败、PARTIAL 和 D blocked 都保留。
+基础环境可能跳过 ORB 专项；安装固定 ORB 环境后才能核查完整结果。报告 smoke 使用真实 Core，但回答与复核为明示脚本输入，不是新模型或真人实验。当前安装复现以 [VERIFY](reports/core-090-adaptation/VERIFY.md) 为准，演示流程见 [DEMO](docs/DEMO.md)。命令与日志索引在 `reports/commands.jsonl`。
 
-## 限制与后续
+CI 配置见 `.github/workflows/ci.yml`；配置存在不表示当前候选已通过远端或跨平台验收。本地 0.9 验收平台为 macOS ARM64。
 
-- M3 已接通共用真实审计操作、脱敏观察、七类白名单动作循环、模型预算预留/结算、结构纠错、停止与保守恢复；这些仅经过明确标注的脚本测试及无模型 SDK 验收。尚无配置并授权的真实模型 provider adapter 或两条真实模型轨迹；D=blocked，M4/E=not_run。
-- 全部评测输入为受控合成工程数据；未建立独立自然图像 test，不宣传泛化或算法收益。
-- 前后 hash 不是原子快照；应用门禁不是对恶意本地管理员的沙箱或数字签名。资源限制主要由 Core 和进程组超时执行，无 OS 硬内存上限。
-- 新版逐任务启动独立进程，记录 OS CPU 统计、墙钟和采样进程树 RSS，包含 Python 与 Core 子进程。短命进程和短峰值可能漏采，共享页可能重复计数；权限不足时 RSS 写 null/partial。历史报告的 not_measured 保留。
-- proposal 是新实验版本的建议，保留 test，未移动或删除图片；结构检查不替代重新审计、训练或独立评价。
-- 无模型调用、向模型上传图片、软件包发布或赛事提交。负责人已授权将代码、开发文档、合成测试素材与实际工程日志发布至独立公开仓库；仓库内历史证据保留当时的本地路径，复现请重新生成 registry。
+## 能力与限制
 
-开发设计的原始快照保存在 `docs/planning/`；实现偏差与边界见 `docs/adr/`。第三方许可与来源见 `THIRD_PARTY_NOTICES.md`。
+- Core 提供字节/像素身份、感知/局部候选、报告身份和复验；Investigator 新增目标澄清、编排、累计预算、证据约束、修订复核与本地工作台。
+- 当前支持 base/transform/local/all 及显式启用的穷举 ORB；适配器 ORB 输入上限仍为 512。新 ORB 缓存、扫描前缀恢复、近似检索与其索引预算尚未开放。
+- 资源按预留与实际工作结算，未知失败保守扣账；没有 OS 硬内存上限。采样 RSS 可能漏掉短峰值，不作为精确峰值证明。
+- 已有自然原图实验的正例主要为受控变换；合成工程验收、历史模型轨迹与业务数据发现分别归属，不宣称普遍检测收益或节省人工工时。
+- 只读修正建议不直接改变数据，也不替代重新审计、训练和独立评价。完整性检查不防恶意本地管理员，不是数字签名或原子快照。
 
-## 持续集成
+## 文档与历史证据索引
 
-`.github/workflows/ci.yml` 在 Ubuntu 24.04 与 macOS 14 的全新 checkout 中安装冻结依赖，下载并验证 Core，显式记录平台锁，运行完整测试和新生成合成图的 base+all 审计。Linux 测试与审计在禁用网络的 namespace 中执行；macOS 不宣称 OS 网络隔离。没有模型凭据或 agent extra。失败时也上传命令、日志、JUnit、平台锁和真实审计证据，保留 14 天。远端完成前仅表示工作流已配置，不表示跨平台通过。
+| 用途 | 入口 |
+|---|---|
+| 当前作品说明 | [SUBMISSION_DRAFT](docs/SUBMISSION_DRAFT.md) |
+| 当前架构与接口 | [ARCHITECTURE](docs/ARCHITECTURE.md)、[API](docs/API.md) |
+| 模式、开发辅助与来源 | [AI_USAGE](docs/AI_USAGE.md)、[第三方说明](THIRD_PARTY_NOTICES.md) |
+| 当前维护与交接 | [MAINTENANCE](docs/MAINTENANCE.md)、[项目任务状态书](项目任务状态书.md) |
+| 历史 0.8 多轮模型 | [live-080-v1](reports/multiturn-investigation/live-080-v1/README.md) |
+| 历史 0.8 I03 留出与事后分析 | [independent-v1](reports/investigation-value/independent-v1/README.md)、[事后诊断](reports/i03-posthoc-diagnosis-20261109/README.md) |
+| 早期自然原图受控变换实验 | [v1](reports/natural-cd-v1/README.md)、[v2](reports/natural-cd-v2/README.md)、[v3](reports/natural-cd-v3/README.md) |
+| 早期目标/预算修复 | [goal-bounded-final](reports/goal-bounded-final/README.md) |
 
-控制器测试（不是 Agent 演示）：`.venv/bin/python scripts/controller_smoke.py --sdk --out runs/new-controller-sdk`。需已安装 agent extra；省略 `--sdk` 可在基础环境验证同一宿主循环。结果醒目标注 `SCRIPTED_TEST_ONLY`；受控回调输入不是模型决策，D 条件仍 blocked。已运行证据见 `reports/controller-sdk/receipt.json`，实现边界见 `docs/adr/004-planner-host.md`。
-
-## 评测来源与冻结校验
-
-`eval-validate` 检查每张图的来源、许可记录、内容摘要、派生关系及任务分区。同一来源、实体、拍摄会话或内容只能属于一个 benchmark_partition；Core 历史照片及候选来源只能用于 development。任务内部的 train/validation/test 与评测平台分区分别处理。全部任务的真值文件均不得进入任一输入 registry，精确复制到数据目录或文档的真值也会被拒绝。
-
-```sh
-.venv/bin/python scripts/evaluation_gate_smoke.py --out runs/new-gate-smoke
-.venv/bin/vli eval-validate --catalog catalog.json --root /absolute/suite --out validated.json
-.venv/bin/vli eval-freeze --catalog catalog.json --root /absolute/suite --protocol protocol.json --out frozen.json
-.venv/bin/vli eval-check --catalog catalog.json --root /absolute/suite --protocol protocol.json --frozen frozen.json --partition test --out checked.json
-```
-
-第一条命令生成三组全新合成素材，实际调用后三个 CLI 并验证来源交叉、跨任务真值暴露和协议变化会被拒绝；这是工具验收，不是独立自然图像测试。它也提供 catalog/protocol 格式示例。冻结绑定输入、真值、登记文档、Core、实现代码、策略、Python 依赖、模型声明和重复次数；声明模型不代表授权或调用模型。已冻结文件不能覆盖。
-
-`eval-run` 已接通冻结 catalog 的真实 A/B/C 执行与独立评分进程，D 逐项记录 blocked；执行要求协议使用 `metric_definition: "catalog-pairs-v1"` 和严格绑定输入的 evaluator 真值。运行前后核验冻结配置，数据/实现变化拒绝汇总；失败、部分完成与未知标注保留完整分母。`evaluate` 继续提供原合成工程集。来源身份和许可字段是登记信息，应用层隔离不防本地管理员。执行、指标、重放与边界见 [docs/EVALUATION.md](docs/EVALUATION.md)。
-
-```sh
-.venv/bin/python scripts/catalog_smoke.py --tasks 12 --out runs/catalog-acceptance
-```
-
-此命令生成新的合成来源、分别执行三个评测分区并保留真实 Core 证据；不是独立自然数据实验。正式新数据与模型实验仍需其授权。
-
-## 接口、来源和生命周期验收
-
-当前实现架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，实际命令与文件契约见 [docs/API.md](docs/API.md)，AI 辅助与实验模式见 [docs/AI_USAGE.md](docs/AI_USAGE.md)。作品说明草稿 [docs/SUBMISSION_DRAFT.md](docs/SUBMISSION_DRAFT.md) 只描述已实现范围与待完成事项，未自动提交。
-
-`.venv/bin/python scripts/lifecycle_smoke.py --out runs/lifecycle-acceptance` 验证真实 Core 的修订、受控中断恢复和难负例。新版 revision 分别记录当前解释代码和原图像证据代码；恢复把未接纳的 evidence/proposal 归档，避免后续修订重新采用。全部历史材料保留，恢复仍不进行 Core 断点扫描。
-
-`vli plan-check --run <run> --manifest <candidate.json> --out <new-result.json>` 检查修改后的完整清单：保留 test、不改 split，并列出已知冲突是否仍在。输入格式和退出码见 [docs/API.md](docs/API.md)。它不应用修改、不重跑图片审计；原覆盖缺口仍保留。独立验收命令：
-
-```sh
-.venv/bin/python scripts/plan_check_smoke.py --out runs/plan-check-acceptance
-.venv/bin/python scripts/partial_report_smoke.py --out runs/partial-report-acceptance
-```
-
-后者运行真实 Core 后，显式截断此次生成的报告；保存完整原件和损坏副本，验证宿主保守计费并结案 PARTIAL。这是受控故障注入，不是真实生产事故或 Agent 实验。
-
-
-## 建议导出与独立交互评测
-
-`vli proposal-export --run <run> --format csv --out <new-file.csv>` 从已验证证据重新生成只读建议；也支持 JSON。CSV 使用明确的可还原文本编码，保留逐图映射、理由和证据，不能直接作为训练清单。实际 CLI 验收：`.venv/bin/python scripts/proposal_export_smoke.py --out runs/proposal-export-acceptance`。
-
-交互评测另用 `eval-interaction`，冻结 C/D 的初始信息与可回答问题集合。规则 C 使用真实 Core 和修订，回答来自明确标注的固定脚本；D 持续 blocked。必要/多余追问、目标与字段确认、目标风险、预算、失败和未完成任务分别记录，不与检测指标混合，也不宣称真人工时收益。运行 `.venv/bin/python scripts/interaction_smoke.py --out runs/interaction-acceptance`，详情见 [docs/INTERACTION_EVALUATION.md](docs/INTERACTION_EVALUATION.md)。
-
-规则基线现为 `rules-v2`：base 后结合登记说明、元数据澄清和剩余预算选择补充检查，保存策略快照与选择依据。可用 `.venv/bin/python scripts/rules_smoke.py --out runs/rules-acceptance` 复现真实 CLI 场景；词表、有限否定和覆盖限制见 [ADR-012](docs/adr/012-rules-context-routing.md)。历史 v1 评测保持原样，新策略须重新冻结；这不构成 Agent 优于规则的证据。
+`docs/planning/` 是历史设计快照，`docs/adr/` 保存决策沿革；其中旧版号、拟议功能与赛事日期不是当前状态。封存报告、协议和交付 ZIP 不因文档更新改写。既有公开仓库为 https://github.com/cjyhjy/visionleak-investigator ，当前 0.9 适配尚未推送或发布；本地交付包也尚未包含本次文档整理。源码与 Core 不自动授予新的许可证，详见第三方说明。

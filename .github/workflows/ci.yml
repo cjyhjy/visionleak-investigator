@@ -36,8 +36,12 @@ jobs:
           enable-cache: false
       - name: Install frozen Python dependencies (no agent extra)
         run: uv sync --frozen
-      - name: Fetch the hash-locked public Core release
-        run: .venv/bin/python scripts/record.py ci-fetch .venv/bin/python scripts/fetch_core.py --out .cache/core.zip
+      - name: Install pinned optional ORB worker
+        run: |
+          uv venv .venv-orb --python .venv/bin/python
+          uv pip install --python .venv-orb/bin/python -r requirements-orb.txt
+      - name: Assemble and verify the vendored Core snapshot
+        run: .venv/bin/python scripts/record.py ci-fetch .venv/bin/python scripts/assemble_core.py .cache/core.zip
       - name: Install Core and explicitly record this platform runtime
         run: .venv/bin/python scripts/record.py ci-bootstrap .venv/bin/python scripts/bootstrap_core.py --archive .cache/core.zip --migrate-runtime --receipt reports/ci/runtime-migration.json
       - name: Regression and fresh acceptance (Linux network namespace disabled)

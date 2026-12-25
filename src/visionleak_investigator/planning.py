@@ -29,9 +29,9 @@ class ToolGate:
             self.events.append({'action':value,'status':'rejected','reason':str(e)});raise
 
 class StructuredPlanner:
-    def __init__(self,request: Callable[[dict],str],*,max_requests: int,execution_label: str):
+    def __init__(self,request: Callable[[dict],str],*,max_requests: int,execution_label: str,action_validator: Callable|None=None):
         if execution_label not in ('scripted_test_only','authorized_model'):raise ValueError('Execution provenance required')
-        self.request=request;self.max_requests=max_requests;self.execution_label=execution_label;self.requests=0;self.trace=[]
+        self.request=request;self.max_requests=max_requests;self.execution_label=execution_label;self.requests=0;self.trace=[];self.action_validator=action_validator
     def next_action(self,observation: dict) -> dict:
         for attempt in range(2):
             if self.requests>=self.max_requests:raise ValueError('Planner request budget exhausted')
@@ -47,6 +47,7 @@ class StructuredPlanner:
                         d[k]=v
                     return d
                 value=json.loads(text,object_pairs_hook=unique);AgentAction.parse(value)
+                if self.action_validator is not None:self.action_validator(value,observation)
                 self.trace.append({'request':self.requests,'status':'accepted','action':value,'execution_label':self.execution_label});return value
             except (ValueError,TypeError) as e:
                 self.trace.append({'request':self.requests,'status':'rejected','reason':str(e),'execution_label':self.execution_label})

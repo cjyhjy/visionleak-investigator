@@ -169,3 +169,30 @@ def test_actual_midrun_input_change_rejects_aggregation_and_keeps_attempt(tmp_pa
     assert len(rows)==4 and rows[0]['comparison_status']=='rejected'
     assert rows[0]['full_task_resources']['cpu_seconds']>0
     assert result['runs']['B']['not_run']==1 and result['runs']['C']['not_run']==1
+
+
+def test_live_authorization_must_match_frozen_protocol(tmp_path):
+    from visionleak_investigator.common import digest
+    from visionleak_investigator.deepseek import MODEL,ENDPOINT,SYSTEM
+    root,catalog,protocol,old=prepared(tmp_path)
+    config=tmp_path/'provider.json';write_json(config,{'authorization':'test only, no credentials'})
+    protocol['model_configuration']={'status':'configured','provider':'deepseek','model_id':MODEL,'endpoint':ENDPOINT,
+        'prompt_digest':digest(SYSTEM),'authorization_digest':'0'*64}
+    frozen=tmp_path/'live-freeze.json';freeze_catalog(catalog,root,protocol,frozen)
+    with pytest.raises(ValueError,match='frozen authorization'):
+        run_catalog(catalog,root,protocol,frozen,tmp_path/'results',partition='development',provider_config=config)
+    assert not (tmp_path/'results').exists()
+
+
+def test_frozen_strong_coverage_condition_runs_real_core(tmp_path):
+    root,catalog,protocol,_=prepared(tmp_path)
+    protocol['conditions']=['A','B','C','C_plus','D']
+    frozen=tmp_path/'strong-freeze.json';freeze_catalog(catalog,root,protocol,frozen)
+    out=tmp_path/'results';result=run_catalog(catalog,root,protocol,frozen,out,partition='development')
+    assert result['status']=='completed_no_model'
+    assert result['quality']['C_plus']['status']=='scored'
+    assert result['runs']['C_plus']['COMPLETED']==1
+    rows=[json.loads(x) for x in (out/'per_run.jsonl').read_text().splitlines()]
+    row=next(r for r in rows if r['condition']=='C_plus')
+    assert row['costs']['audit_runs']==2 and row['costs']['llm_requests']==0
+    assert result['resources_by_condition']['C_plus']['attempted_runs']==1

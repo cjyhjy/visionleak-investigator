@@ -71,7 +71,10 @@
       "maxItems": 32
     },
     "rule_version": {
-      "const": "vli-claims-1"
+      "enum": [
+        "vli-claims-1",
+        "vli-claims-2"
+      ]
     }
   },
   "required": [

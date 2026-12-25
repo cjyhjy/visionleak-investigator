@@ -21,6 +21,7 @@ class PlannerReply:
     cost_usd: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cost_cny: str | None = None
 
 
 class PlannerCallFailed(RuntimeError):
@@ -29,14 +30,16 @@ class PlannerCallFailed(RuntimeError):
 
 class AccountedRequest:
     def __init__(self, request: Callable[[dict], PlannerReply], ledger: ModelBudgetLedger,
-                 out: Path, *, cost_cap_usd: str):
+                 out: Path, *, cost_cap_usd: str = '0', cost_cap_cny: str | None = None):
         self.request, self.ledger, self.out = request, ledger, out
         self.cost_cap_usd = cost_cap_usd
+        self.cost_cap_cny = cost_cap_cny
 
     def __call__(self, payload: dict) -> str:
         # Transport/test callbacks never receive references to mutable host state.
         payload = json.loads(canonical(payload))
-        ref = self.ledger.reserve(cost_cap_usd=self.cost_cap_usd)
+        cny = getattr(self.ledger, 'currency', 'USD') == 'CNY'
+        ref = self.ledger.reserve(**({'cost_cap_cny': self.cost_cap_cny} if cny else {'cost_cap_usd': self.cost_cap_usd}))
         payload = {**payload, 'max_output_tokens': self.ledger.data['limits']['max_output_tokens']}
         append_json(self.out / 'planner-requests.jsonl', {
             'request_id': ref, 'state': 'reserved', 'time': now(), 'payload': payload,
@@ -46,8 +49,8 @@ class AccountedRequest:
             reply = self.request(payload)
             if not isinstance(reply, PlannerReply):
                 raise TypeError('Provider response must be a PlannerReply')
-            self.ledger.settle(ref, cost_usd=reply.cost_usd, input_tokens=reply.input_tokens,
-                               output_tokens=reply.output_tokens)
+            self.ledger.settle(ref, **({'cost_cny': reply.cost_cny} if cny else {'cost_usd': reply.cost_usd}),
+                               input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)
             if self.ledger.data['halted']:
                 raise PlannerCallFailed('Model accounting halted after reported overrun')
             if not isinstance(reply.text, str):

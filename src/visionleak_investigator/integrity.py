@@ -1,7 +1,7 @@
 from pathlib import Path
 import json
 import time
-from .common import read_json,file_hash,digest,safe_child
+from .common import read_json,file_hash,digest,safe_child,no_symlink
 from .workflow import code_digest
 from .core import CoreAdapter
 from .domain import Registry,input_manifest
@@ -18,10 +18,18 @@ def verify_run(run: Path, *,check_input: bool=True,recompute_identity: bool=Fals
     report=read_json(run/'report.json');validation=read_json(run/'validation.json');manifest=read_json(run/'manifest.json')
     if file_hash(run/'evidence.jsonl')!=validation['evidence_sha256']:raise ValueError('Evidence store tampered')
     if 'model_ledger_sha256' in validation and file_hash(run/'model-ledger.json')!=validation['model_ledger_sha256']:raise ValueError('Model ledger tampered')
+    for name,sha in validation.get('provider_files',{}).items():
+        if file_hash(safe_child(run,name))!=sha:raise ValueError('Provider trace changed')
+    if manifest.get('provider_sha256') and file_hash(run/'provider.json')!=manifest['provider_sha256']:raise ValueError('Provider contract changed')
     if digest(read_json(run/'task.json'))!=manifest['task_digest']:raise ValueError('Task changed')
     registry=read_json(run/'registry.private.json')
     if digest(registry)!=manifest['registry_digest']:raise ValueError('Registry changed')
-    root=Registry(registry).dataset(report['task']['dataset_ref'])
+    if check_input or recompute_identity:
+        root=Registry(registry).dataset(report['task']['dataset_ref'])
+    else:
+        # Immutable artifact-only reading must work after source relocation.
+        # This mode never recomputes image evidence or claims current input identity.
+        root=no_symlink(Path(registry['datasets'][report['task']['dataset_ref']]))
     if check_input and input_manifest(root,report['task']['limits'])['digest']!=manifest['dataset_manifest_digest']:raise ValueError('Input changed since audit')
     checkpoint=read_json(run/'checkpoint.json')
     if checkpoint.get('report_digest')!=digest(report):raise ValueError('Report changed')
@@ -70,7 +78,8 @@ def verify_run(run: Path, *,check_input: bool=True,recompute_identity: bool=Fals
                      and e['facts']['decision']==row['status'] and e['facts']['reviewer']==row.get('reviewer') and e['facts']['created_at']==row.get('created_at')]
             if not matches or evidence[row['pair_ref']]['verification_state']['human_review']!=row['status']:
                 raise ValueError('Review summary is not bound to current review evidence')
-    for ref in [*report['task']['context_refs'],*([report['task']['metadata_ref']] if report['task']['metadata_ref'] else [])]:Registry(registry).document(ref)
+    if check_input or recompute_identity:
+        for ref in [*report['task']['context_refs'],*([report['task']['metadata_ref']] if report['task']['metadata_ref'] else [])]:Registry(registry).document(ref)
     for claim in report['claims']:ClaimValidator().validate_claim(claim,evidence,{**report['coverage']['profiles'],'metadata':report['coverage']['metadata'],'human_review':report['coverage']['human_review']})
     if recompute_identity and deadline is not None:allowance(10)
     return report

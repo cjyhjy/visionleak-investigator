@@ -6,9 +6,12 @@ class BudgetLedger:
     def __init__(self,limits: dict,path,existing: dict|None=None):
         self.path=path;self.limits=limits
         self.data=existing or {'schema_version':1,'limits':limits,'spent':{k:0 for k in ['tool_calls','audit_runs','comparisons','index_operations','decoded_pixels','wall_seconds','llm_requests','review_pairs','questions']},'model_usage':'not_run','model_cost_usd':0,'entries':[]}
+        for key in ('orb_comparisons','orb_pair_checks','orb_pixels'):
+            self.data['spent'].setdefault(key,0)
     def remaining(self,key: str) -> float:
         mapping={'tool_calls':'max_tool_calls','audit_runs':'max_core_audit_runs','comparisons':'max_comparisons_total','index_operations':'max_index_operations_total','decoded_pixels':'max_total_decoded_pixels','wall_seconds':'max_tool_wall_seconds','questions':'max_questions','review_pairs':'max_review_pairs'}
-        return max(0,self.limits[mapping[key]]-self.data['spent'][key])
+        mapping.update(orb_comparisons='max_orb_comparisons_total',orb_pair_checks='max_orb_pair_checks_total',orb_pixels='max_orb_pixels_total')
+        return max(0,self.limits.get(mapping[key],0)-self.data['spent'][key])
     def check_reservation(self,kind: str,allocation: dict|None=None,*,final: bool=False) -> dict:
         """Validate without writing a run or starting work; reserve repeats this check."""
         if any(e['status']=='pending' for e in self.data['entries']):raise BudgetExceeded('Pending reservation; recovery required')

@@ -210,6 +210,32 @@
           "minimum": 1,
           "maximum": 120,
           "default": 10
+        },
+        "remote_budget_cny": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0
+        },
+        "model_billing_policy": {
+          "enum": [
+            "cny_cap",
+            "provider_balance_only"
+          ]
+        },
+        "max_orb_comparisons_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000000000
+        },
+        "max_orb_pair_checks_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "max_orb_pixels_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 134217728
         }
       },
       "required": [
@@ -337,6 +363,18 @@
           }
         }
       ]
+    },
+    "core_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enable_orb": {
+          "type": "boolean"
+        },
+        "use_cache": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "required": [
@@ -422,13 +460,42 @@
         "properties": {
           "limits": {
             "properties": {
-              "remote_budget_usd": {
-                "exclusiveMinimum": 0
-              },
               "max_llm_requests": {
                 "minimum": 1
               }
-            }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "remote_budget_usd": {
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "remote_budget_usd"
+                ]
+              },
+              {
+                "properties": {
+                  "remote_budget_cny": {
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "remote_budget_cny"
+                ]
+              },
+              {
+                "properties": {
+                  "model_billing_policy": {
+                    "const": "provider_balance_only"
+                  }
+                },
+                "required": [
+                  "model_billing_policy"
+                ]
+              }
+            ]
           }
         }
       }

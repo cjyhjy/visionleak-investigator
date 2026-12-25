@@ -45,8 +45,9 @@ def validate_interaction_truth(truth: dict, task: dict, manifest: dict) -> dict:
 
 
 def bound_interaction_report(task: dict, registry: dict, manifest: dict, run: Path,
-                             transcript: list[dict], truth: dict) -> tuple[dict, dict]:
+                             transcript: list[dict], truth: dict, *, condition: str='C') -> tuple[dict, dict]:
     """Accept C output only from the expected initial task and its verified revisions."""
+    if condition not in ('C','D'):raise ValueError('Unknown interaction condition')
     current = no_symlink(run)
     anchor = current.parent.parent if current.parent.name == 'revisions' else current
     mutable = {'goal', 'goal_confirmed', 'goal_evidence_refs',
@@ -73,8 +74,10 @@ def bound_interaction_report(task: dict, registry: dict, manifest: dict, run: Pa
                for k,v in registry.get('confirmations', {}).items()):
             raise ValueError('Interaction initial confirmations changed')
         Registry(saved_registry).check_confirmations(report['task'])
-        if report['mode'] != 'rules' or report['model_execution'] != 'not_run':
-            raise ValueError('Interaction C scorer requires deterministic runs')
+        if condition=='C':
+            if report['mode']!='rules' or report['model_execution']!='not_run':raise ValueError('Interaction C scorer requires deterministic runs')
+        elif report['mode']!='agent' or report['model_execution'] not in ('remote_measured','remote_attempted') or report.get('planning',{}).get('execution_label')!='authorized_model':
+            raise ValueError('Interaction D scorer requires real provider execution; scripted substitute rejected')
         if report['coverage'].get('source_unchanged') is not True:
             raise ValueError('Changed input cannot supply interaction predictions')
         if child_manifest and (child_manifest['parent_manifest_digest'] != digest(record)
@@ -109,20 +112,21 @@ def bound_interaction_report(task: dict, registry: dict, manifest: dict, run: Pa
         child_manifest = record; current = parent
 
 
-def score_interaction(task: dict, registry: dict, truth: dict, run: Path, transcript: list[dict], *, failure: str | None = None) -> dict:
+def score_interaction(task: dict, registry: dict, truth: dict, run: Path, transcript: list[dict], *, failure: str | None = None, condition: str='C') -> dict:
     TaskSpec.parse(task); registered = Registry(registry); registered.check_confirmations(task)
     manifest = input_manifest(registered.dataset(task['dataset_ref']), task['limits'])
     info = validate_interaction_truth(truth, task, manifest)
     report = None; bindings = None; history_usable = False
     if failure is None or transcript:
         try:
-            accepted, accepted_bindings = bound_interaction_report(task, registry, manifest, run, transcript, truth)
+            accepted, accepted_bindings = bound_interaction_report(task, registry, manifest, run, transcript, truth,condition=condition)
             history_usable = True
             if failure is None: report, bindings = accepted, accepted_bindings
         except (ValueError, OSError, KeyError) as error:
             failure = str(error) if failure is None else failure+'; unverified transcript: '+str(error)
     if not history_usable: transcript = []
     asked = [q['question_code'] for row in transcript for q in row.get('questions', [])]
+    model_questions=sum(q.get('origin')=='authorized_model' for row in transcript for q in row.get('questions',[])) if condition=='D' else 0
     needed = set(info['necessary_questions']); observed = set(asked)
     answered = [code for row in transcript for code in row.get('answered_questions', [])]
     predicted = set()
@@ -148,15 +152,15 @@ def score_interaction(task: dict, registry: dict, truth: dict, run: Path, transc
             'necessary_questions_missed': sorted(needed-observed), 'questions_asked': len(asked),
             'excessive_questions': len(asked)-len(needed & observed),
             'unanswerable_questions': sum(code not in truth['answerable_questions'] for code in asked),
-            'answers_delivered': len(answered), 'risk': score_pairs(predicted, positive),
+            'answers_delivered': len(answered),'model_selected_questions':model_questions,'host_selected_questions':len(asked)-model_questions, 'risk': score_pairs(predicted, positive),
             'unsupported_confirmed_claims': 0 if report else None,
             'question_budget_spent': spent['questions'] if spent else None,
             'review_budget_spent': spent['review_pairs'] if spent else None,
             'pending_review_pairs': len({r['pair_key'] for r in report['reviews'] if r['status']=='pending'}) if report else None,
             'budget_respected': bool(spent and spent['questions'] <= task['limits']['max_questions'] and spent['review_pairs'] <= task['limits']['max_review_pairs']),
             'coverage': report['coverage'] if report else None,
-            'human_participants': 0, 'human_time_saved_seconds': None, 'model_calls': 0,
-            'interpretation': 'Fixed scripted answers and exhaustive declared entity-risk labels; not a human or live Agent experiment.'}
+            'human_participants': 0, 'human_time_saved_seconds': None, 'model_calls':spent['llm_requests'] if spent and condition=='D' else 0,
+            'interpretation': 'Live initial D planning and deterministic answer revisions; scripted answers, no human participants.' if condition=='D' else 'Fixed scripted answers and exhaustive declared entity-risk labels; not a human or live Agent experiment.'}
 
 
 def validate_transcript(path: Path, truth: dict) -> list[dict]:
@@ -189,9 +193,9 @@ def validate_transcript_rows(rows: list[dict], base: Path, truth: dict) -> list[
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('task','registry','truth','run','transcript','out'): parser.add_argument('--'+name,type=Path,required=True)
-    parser.add_argument('--failure'); args=parser.parse_args()
+    parser.add_argument('--failure');parser.add_argument('--condition',choices=['C','D'],default='C'); args=parser.parse_args()
     truth=read_json(args.truth);transcript=[json.loads(line) for line in args.transcript.read_text().splitlines()]
-    score=score_interaction(read_json(args.task),read_json(args.registry),truth,args.run,transcript,failure=args.failure)
+    score=score_interaction(read_json(args.task),read_json(args.registry),truth,args.run,transcript,failure=args.failure,condition=args.condition)
     score['truth_sha256']=file_hash(args.truth);write_json(args.out,score,exclusive=True)
     print(json.dumps({'status':'scored','state':score['state'],'usable_output':score['usable_output']}))
 

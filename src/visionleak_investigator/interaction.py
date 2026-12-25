@@ -48,7 +48,7 @@ def revise(run: Path, payload: dict,kind: str) -> dict:
         if len(matches)!=1:raise ValueError('Unknown candidate review reference')
         source=matches[0]
         if payload['dataset_manifest_digest']!=parent_manifest['dataset_manifest_digest'] or payload['audit_id']!=source['core_audit_id']:raise ValueError('Review belongs to a different input or audit')
-        human={'evidence_id':'review:'+digest(payload),'kind':'human.same_source_confirmation' if payload['decision']=='confirmed' else 'human.candidate_review','produced_by':'user.review_import','core_audit_id':source['core_audit_id'],'dataset_manifest_digest':parent_manifest['dataset_manifest_digest'],'files':source['files'],'pair_key':source['pair_key'],'source_positions':['review.input.json'],'tool_version':'vli-0.1.0','params_digest':digest(payload),'created_at':now(),'verification_state':{'human_review':payload['decision']},'facts':payload}
+        human={'evidence_id':'review:'+digest(payload),'kind':'human.same_source_confirmation' if payload['decision']=='confirmed' else 'human.candidate_review','produced_by':'user.review_import','core_audit_id':source['core_audit_id'],'dataset_manifest_digest':parent_manifest['dataset_manifest_digest'],'files':source['files'],'pair_key':source['pair_key'],'source_positions':['review.input.json'],'tool_version':'vli-0.2.0','params_digest':digest(payload),'created_at':now(),'verification_state':{'human_review':payload['decision']},'facts':payload}
     else:raise ValueError('Unknown revision kind')
     ledger=BudgetLedger(task['limits'],target/'ledger.json',copy.deepcopy(old['budget']))
     # A pending explicitly requested review was already charged by the host.
@@ -67,7 +67,7 @@ def revise(run: Path, payload: dict,kind: str) -> dict:
     verify_run(run,recompute_identity=True,identity_timeout=entry['reservation']['wall_seconds']-(time.monotonic()-tick))
     # Reuse only immutable witnesses. Copying their bytes performs no image recomputation.
     shutil.copytree(run/'tools',target/'tools')
-    for name in ('model-ledger.json','planner-trace.json','planner-tools.json','planner-requests.jsonl','planner-actions.jsonl','recovery-receipt.json'):
+    for name in ('model-ledger.json','planner-trace.json','planner-tools.json','planner-requests.jsonl','planner-actions.jsonl','recovery-receipt.json','provider.json','provider-requests.jsonl','session-budget-snapshot.json'):
         if (run/name).exists():shutil.copy2(run/name,target/name)
     if 'rules' in old:
         for name in ('rules-decision.json','rules-policy.json'):shutil.copy2(run/name,target/name)
@@ -168,3 +168,67 @@ def _locked_revision(run: Path,payload: dict,kind: str) -> dict:
 
 def resume_run(run: Path,answers: dict) -> dict:return _locked_revision(run,answers,'answers')
 def import_review(run: Path,review: dict) -> dict:return _locked_revision(run,review,'review')
+
+
+def continue_run(run: Path, *, mode: str='coverage-rules-v3', request=None,
+                 provider_config: Path|None=None, env_file: Path|None=None,
+                 use_sdk: bool=False, request_id: str='explicit-continuation') -> dict:
+    """Explicit next round; cumulative limits and immutable parent are mandatory.
+
+    Local scripted callbacks are accepted only through the Python test boundary.
+    A provider must separately authorize the updated task AND continuation scope.
+    """
+    from .workflow import _execute_task
+    if mode not in ('coverage-rules-v3','scripted_test_only','agent'):
+        raise ValueError('Unknown continuation mode')
+    if (mode=='scripted_test_only') != (request is not None):
+        raise ValueError('Scripted continuation needs an explicitly labelled test callback')
+    anchor=no_symlink(run)
+    key=digest(['continue-v1',mode,request_id])
+    target=anchor/'revisions'/key
+    with no_symlink(anchor/'.revision.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:
+            _recover_pending_revision(anchor)
+            if target.exists():return verify_run(target)
+            parent=anchor
+            if (anchor/'latest-revision.json').exists():
+                parent=no_symlink(Path(read_json(anchor/'latest-revision.json')['path']))
+                if parent.parent!=anchor/'revisions':raise ValueError('Revision pointer escaped anchor')
+            old=verify_run(parent)
+            manifest=read_json(parent/'manifest.json')
+            if manifest['core_lock_digest']!=file_hash(PROJECT/'core.lock.json') or manifest['runtime_lock_digest']!=file_hash(PROJECT/'core.runtime.lock.json'):
+                raise ValueError('Core lock changed; start a new audit')
+            registry=read_json(parent/'registry.private.json');task=old['task']
+            ledger=BudgetLedger(task['limits'],target/'ledger.json',copy.deepcopy(old['budget']))
+            ledger.check_reservation('continuation_preflight')
+            provider=None
+            if mode=='agent':
+                if provider_config is None:raise ValueError('Continuation requires explicit provider authorization')
+                config=read_json(provider_config)
+                if config.get('continuation_allowed') is not True:raise ValueError('Provider authorization does not cover continuation rounds')
+                from .deepseek import DeepSeekProvider
+                prior=read_json(parent/'provider.json') if (parent/'provider.json').exists() else None
+                origin=prior.get('authorization_origin',prior['task_binding']) if prior else None
+                provider=DeepSeekProvider(provider_config,env_file or PROJECT/'.env.local',task,registry,continuation_origin=origin)
+                if (parent/'provider.json').exists():
+                    if prior['session_binding']!=provider.binding:raise ValueError('Continuation cannot reset provider session budget')
+            def started(record):
+                write_json(anchor/'pending-revision.json',{'path':str(target),
+                    'anchor_manifest_digest':digest(read_json(anchor/'manifest.json')),'manifest_digest':digest(record)})
+            result=_execute_task(task,registry,target,mode='rules' if mode=='coverage-rules-v3' else mode,
+                                 profiles=[],coverage_rules='coverage-v3' if mode=='coverage-rules-v3' else None,
+                                 planner_request=request,provider=provider,use_sdk=use_sdk,
+                                 continuation=parent,on_started=started)
+            write_json(anchor/'latest-revision.json',{'path':str(target),'digest':digest(result)})
+            (anchor/'pending-revision.json').unlink()
+            return result
+        except Exception as exc:
+            pending=_pending_target(anchor)
+            if pending is not None:
+                ledger=BudgetLedger(read_json(pending/'task.json')['limits'],pending/'ledger.json',read_json(pending/'ledger.json'))
+                ledger.recover_pending()
+                write_json(pending/'revision-failure.json',{'state':'FAILED','reason':str(exc),'cost_preserved':True,'next_step':'Explicit recover or next revision conservatively recovers this interruption; no replay.'})
+            raise
+        finally:
+            fcntl.flock(lock,fcntl.LOCK_UN)

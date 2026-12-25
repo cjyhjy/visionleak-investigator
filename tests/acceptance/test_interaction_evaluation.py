@@ -136,3 +136,15 @@ def test_interaction_test_requires_explicit_replay_and_keeps_d_blocked(tmp_path)
     replay=run_interaction(catalog,root,protocol,frozen,tmp_path/'replay',partition='test',replay_of=tmp_path/'first')
     assert replay['status']=='completed' and replay['quality']['D']['status']=='unavailable'
     assert read_json(tmp_path/'replay/evaluation_manifest.json')['evaluation_role']=='replay'
+
+
+def test_live_interaction_requires_frozen_explicit_authorization(tmp_path):
+    from visionleak_investigator.common import digest
+    from visionleak_investigator.deepseek import MODEL,ENDPOINT,SYSTEM
+    root,catalog,protocol,_=suite(tmp_path)
+    provider=tmp_path/'provider.json';write_json(provider,{'authorization':'test config without credentials'})
+    protocol['model_configuration']={'status':'configured','provider':'deepseek','model_id':MODEL,'endpoint':ENDPOINT,'prompt_digest':digest(SYSTEM),'authorization_digest':'0'*64}
+    frozen=tmp_path/'live-frozen.json';freeze_catalog(catalog,root,protocol,frozen)
+    with pytest.raises(ValueError,match='frozen authorization'):
+        run_interaction(catalog,root,protocol,frozen,tmp_path/'results',partition='development',provider_config=provider)
+    assert not (tmp_path/'results').exists()

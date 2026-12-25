@@ -9,8 +9,8 @@ from .evaluation_fixture import make_catalog_suite
 from .interaction_scoring import METRIC_VERSION
 
 
-def make_interaction_suite(root: Path) -> tuple[dict, dict]:
-    catalog, protocol = make_catalog_suite(root, count=12, seed_start=78000)
+def make_interaction_suite(root: Path, *, seed_start: int=78000) -> tuple[dict, dict]:
+    catalog, protocol = make_catalog_suite(root, count=12, seed_start=seed_start)
     scenario_records=[]
     for i, row in enumerate(catalog['tasks']):
         base=root/Path(row['task_path']).parent
@@ -56,6 +56,6 @@ def make_interaction_suite(root: Path) -> tuple[dict, dict]:
     protocol.update(conditions=['C','D'],metric_definition=METRIC_VERSION)
     write_json(root/'protocol.json',protocol)
     write_json(root/'interaction-source.json',{'kind':'self-generated synthetic interaction engineering cases',
-        'seed_start':78000,'human_participants':0,'natural_independent_test':False,
-        'scenarios':scenario_records,'answer_permission':'same fixed contract for C and future D; D is blocked'},exclusive=True)
+        'seed_start':seed_start,'human_participants':0,'natural_independent_test':False,
+        'scenarios':scenario_records,'answer_permission':'same fixed contract for C and D; live D requires matching explicit frozen provider authorization'},exclusive=True)
     return catalog,protocol

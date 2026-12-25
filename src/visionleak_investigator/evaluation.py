@@ -7,9 +7,9 @@ from .demo import make_task
 from .evaluation_data import execution_identity
 from .core import execute
 
-def resource_totals(rows: list[dict]) -> dict:
+def resource_totals(rows: list[dict], conditions=('A','B','C','D')) -> dict:
     totals={}
-    for condition in ('A','B','C','D'):
+    for condition in conditions:
         selected=[r for r in rows if r['condition']==condition and r['state'] not in ('blocked','not_run')]
         measured=[r['full_task_resources'] for r in selected if r.get('full_task_resources')]
         rss=[m['tree_rss_peak_bytes'] for m in measured if m.get('tree_rss_peak_bytes') is not None]

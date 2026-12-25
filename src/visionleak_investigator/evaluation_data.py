@@ -174,17 +174,18 @@ def freeze_catalog(catalog: dict, root: Path, protocol: dict, out: Path) -> dict
     if set(protocol)!={'conditions','repetitions','policy_digest','model_configuration','metric_definition'}:
         raise ValueError('Protocol must freeze conditions, repetitions, policy, model and metrics')
     conditions=['C','D'] if protocol['metric_definition']=='interaction-v1' else ['A','B','C','D']
-    if protocol['conditions']!=conditions or type(protocol['repetitions']) is not int or not 1<=protocol['repetitions']<=10:
+    if protocol['conditions'] not in ([conditions] if conditions==['C','D'] else [conditions,['A','B','C','C_plus','D']]) or type(protocol['repetitions']) is not int or not 1<=protocol['repetitions']<=10:
         raise ValueError('Freeze the full '+('/'.join(conditions))+' comparison and bounded repetitions')
     if protocol['policy_digest']!=file_hash(PROJECT/'configs/policy.json'):raise ValueError('Policy digest mismatch')
     model=protocol['model_configuration']
-    if not isinstance(model,dict) or set(model)!={'status','provider','model_id','endpoint','prompt_digest'}:
+    if not isinstance(model,dict) or set(model)-{'authorization_digest'}!={'status','provider','model_id','endpoint','prompt_digest'}:
         raise ValueError('Model freeze fields must be explicit and contain no credentials')
     if model['status'] not in ('not_configured','configured'):raise ValueError('Unknown model configuration status')
     if model['status']=='not_configured' and any(model[k] is not None for k in ('provider','model_id','endpoint','prompt_digest')):
         raise ValueError('Unconfigured model fields must be null')
     if model['status']=='configured':
         if not all(isinstance(model[k],str) and model[k] for k in ('provider','model_id','endpoint','prompt_digest')):raise ValueError('Incomplete model freeze')
+        if 'authorization_digest' in model and not re.fullmatch(r'[0-9a-f]{64}',model['authorization_digest']):raise ValueError('Authorization digest invalid')
         normalized_uri(model['endpoint'])
         if not re.fullmatch(r'[0-9a-f]{64}',model['prompt_digest']):raise ValueError('Prompt digest required')
     if not isinstance(protocol['metric_definition'],str) or not protocol['metric_definition'].strip():raise ValueError('Metric definition required')
