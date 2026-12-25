@@ -28,6 +28,16 @@ sh run-demo.sh --images /absolute/path/to/splits --csv /absolute/path/to/samples
 
 **依赖来源**　仓库 vendor/core090 随附 36 个分片，安装时自动还原原始 MIT 快照并核对归档摘要。无需寻找私人目录或另行下载 Core。未发布为上游正式版本。若安装中断，请保留失败日志，在新目录重新解压或克隆。无法写入 SDK 日志时换到有写权限的目录。
 
+## 可选真实模型入口
+
+默认演示不读取凭据。需要单独验证 DeepSeek 时，先完成本地安装，执行 `.venv/bin/python scripts/model_demo.py` 检查样例任务。仅当操作者同意承担 API 费用时，按 [私有配置说明](docs/DEEPSEEK.md) 在项目根目录创建权限为 0600 的 .env.local，使用自己的凭据，再显式执行下列命令。
+
+```sh
+.venv/bin/python scripts/model_demo.py --allow-paid-12
+```
+
+限定内置合成样例，使用官方 deepseek-flash 接口。最多 12 次请求、每次输出上限 2048 token，按实际用量付费，不保证固定金额。模型只接收脱敏结构化观察，回答由本地操作者确认。收到问题时可选 1 或 2，按提示输入 yes 确认字段。会话留在 runs/parts-model，已存在时拒绝重复调用。远程失败会停止，不会把本地结果标为模型成功。此次仅验证了接口契约和离线流程，未完成 0.9 远程调用。
+
 ## 原有技术说明（2026-11-09）
 
 下文是前一阶段的手动部署、接口与研究记录。手工安装时，可在 uv sync 后运行 `.venv/bin/python scripts/assemble_core.py .cache/core.zip` 得到下文所需压缩包。部分实验路径指向本地保留的研究记录，不随演示版分发。
